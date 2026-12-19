@@ -1,0 +1,103 @@
+{
+  "interview": [
+    {
+      "persona_id": "alex",
+      "name": "Alex",
+      "segment": "租房独居、预算谨慎",
+      "public_speech": [
+        "I cook for myself two or three evenings a week in my rented apartment. The big hassle is I have very limited counter space, and I rely on a small working oven that's often a tight squeeze for anything more than a single tray. I don't really need a new gadget right now, and I'm not convinced an air fryer would earn its place on my counter instead of just taking up room I don't have. I'd be hesitant. A few things would stop me: if it's too big to fit my counter without crowding the oven, if cleanup is complicated, or if it costs more than $75 total. Before I'd seriously consider it, I'd want concrete dimensions, exactly how hard the parts are to clean, and the full out-the-door price including basket size and whether it overlaps what my small oven already does."
+      ],
+      "extracted": {
+        "routine": "我在租住的公寓里，每周有两三个晚上自己做饭。",
+        "pain_points": "厨房台面空间非常有限，现有的小烤箱空间局促，只能放下单个托盘，使用起来很受限。",
+        "objections": "我目前并不需要新的厨房小家电，也不确信空气炸锅值得占用我本就不多的台面空间，对购买它持犹豫态度；会阻止我购买的情况包括：空气炸锅尺寸过大，放上台面会挤占烤箱的空间、清洁流程复杂、包含全部费用的总价超过75美元。",
+        "missing_information": "我需要了解这些具体信息才会认真考虑：空气炸锅的具体尺寸、部件的实际清洁难度、炸篮大小，以及包含所有费用的最终到手总价，还有它的功能是否会和我现有的小烤箱重叠。",
+        "consideration": "我并不急于购买空气炸锅，处于观望犹豫的状态；只有当上述所有要求都被满足、我确认它适配我的台面、清洁不麻烦、总价在预算内且不会和现有烤箱功能重复时，我才会认真考虑购买。"
+      }
+    },
+    {
+      "persona_id": "jordan",
+      "name": "Jordan",
+      "segment": "双职工、三口之家",
+      "public_speech": [
+        "Weekdays are rushed. My partner and I split cooking, and we feed one school-age kid. We already have a working oven, so the friction is mostly time, cleanup, and figuring out what to make fast, not lack of an appliance. An air fryer could have a small role for quick sides or a small batch of something we don't want to heat the whole oven for, but it's not obvious we need one given counter space and another thing to wash. Before buying, I'd want: real usable basket size, not the brochure number; how hard cleanup actually is; durability over a year or two; the real price versus a $100 limit; and honest wording that it's not being sold as a health substitute for meals we already eat. If it's bulky, fiddly to clean, or marketed as 'healthy fried' shortcuts, I'd probably pass."
+      ],
+      "extracted": {
+        "routine": "平日里做饭时间紧张，家中两名成年人与一名学龄儿童共同分摊烹饪任务，厨房已有一台可正常使用的烤箱。",
+        "pain_points": "核心困扰是时间紧张、餐后清洗麻烦、难以快速确定要做的餐食，并非缺少烹饪电器。",
+        "objections": "认为添置空气炸锅并不必要：会占用本就有限的台面空间，还会额外增加需要清洗的物件；如果产品体积过大、清洁操作繁琐，或是被宣传为健康油炸的捷径产品，就大概率不会考虑购买。",
+        "missing_information": "购买前需要了解这些信息：区别于宣传册数值的真实可用炸篮容量、实际清洁难度、一到两年使用周期内的耐用性、符合100美元预算限制的真实定价，以及不会将产品包装为替代日常膳食的健康食品的真实宣传。",
+        "consideration": "愿意在特定条件下考虑小型空气炸锅：可用来快速制作配菜，或是不想为小份食物启动整个烤箱时制作少量餐食，前提是产品尺寸适配现有台面、清洁负担合理，且满足上述所需的全部信息要求。"
+      }
+    },
+    {
+      "persona_id": "casey",
+      "name": "Casey",
+      "segment": "已有烤箱、低购买意愿",
+      "public_speech": [
+        "My partner and I cook regularly, mostly using our existing convection oven. The occasional longer preheat or having to wipe down greasy racks is a minor hassle, but it's acceptable and doesn't push me to buy another appliance. On paper an air fryer sounds like a smaller, faster version of something I already own—redundant kitchenware I'd rather not buy unless it solves a real gap. Vague health or energy-saving claims alone won't move me, and if warranty or material details are missing, that's a hard stop. Before I'd even consider it, I'd need concrete warranty length, what the cooking basket and interior surfaces are made of, rated capacity, and how much disassembly cleaning actually requires."
+      ],
+      "extracted": {
+        "routine": "和伴侣经常做饭，主要使用家中已有的对流烤箱。",
+        "pain_points": "对流烤箱偶尔需要较长预热时间，还需要清洁沾了油污的烤架，不过这些都是可以接受的小麻烦。",
+        "objections": "认为空气炸锅本质上就是更小、更快的对流烤箱，属于没必要添置的冗余厨具；仅靠健康或节能这类模糊宣传无法打动自己，若缺少保修或材质相关信息会直接拒绝购买。",
+        "missing_information": "需要明确了解保修时长、炸篮与内部接触面的材质、额定容量，以及拆解清洁的实际工作量。",
+        "consideration": "只有当空气炸锅能够解决现有对流烤箱存在的实际使用缺口时，才会考虑购买。"
+      }
+    }
+  ],
+  "concept_test": [
+    {
+      "persona_id": "alex",
+      "name": "Alex",
+      "segment": "租房独居、预算谨慎",
+      "public_speech": [
+        "B communicates more clearly for me. It gives the actual 28 x 32 cm countertop footprint, which I care about because my rented apartment kitchen has limited counter space. A is just vague 'everyday cooking, less fuss' fluff without useful size details.\n\nPurchase intent: MAYBE. Reasons: the $69.99 price fits under my $75 budget, and 5 L is a reasonable size for one person cooking a few evenings a week. Objections: I hate complicated cleanup, and neither listing says if the removable basket is dishwasher safe. Unanswered questions: is the non-stick coating durable, what's the warranty, and does it actually cook evenly? I don't need to buy an air fryer right now, so I'm not rushing into it."
+      ],
+      "extracted": {
+        "choice": "B",
+        "purchase_intent": "MAYBE",
+        "justification": "B清晰说明了28×32厘米的台面占地面积，适合我出租公寓有限的操作台面；A只有模糊的日常烹饪描述，没有实用尺寸细节。69.99美元的价格低于我75美元的预算，5升容量也适合我每周偶尔一人做饭使用。",
+        "objections": "我讨厌复杂的清洁工作，但两个listing都没有说明可拆卸炸篮是否可放入洗碗机清洗。",
+        "missing_information": "炸篮是否支持洗碗机清洗、不粘涂层是否耐用、保修政策、是否能均匀烹饪尚未明确。"
+      }
+    },
+    {
+      "persona_id": "jordan",
+      "name": "Jordan",
+      "segment": "双职工、三口之家",
+      "public_speech": [
+        "A communicates more clearly for me. B buries itself in measurements and doesn't tell me what the thing is actually for. A's 'everyday meals, less fuss' matches our rushed weeknights. Purchase intent: MAYBE. $69.99 is within budget, but before I'd buy I need to know: is the basket dishwasher safe or hand-wash only? Does 5 L actually feed three people at once, or is that total volume? How durable is the non-stick coating, and what's the warranty? Also, I don't assume air frying is somehow health food—so unless it clearly speeds up dinners or replaces something we already have, a 5L appliance that duplicates our oven may not earn counter space. A is clearer, B is more literal, but neither answers the questions that would move me from MAYBE to yes."
+      ],
+      "extracted": {
+        "choice": "A",
+        "purchase_intent": "MAYBE",
+        "justification": "A表述更清晰：它聚焦日常餐食、少麻烦的定位，契合受访者家庭忙碌的工作日晚餐使用场景；B仅罗列测量参数，没有说明该产品的实际用途，表述过于生硬像参数表。",
+        "objections": "不认为空气炸锅是健康食品，若它不能显著加快晚餐制作速度，或是无法替代家中已有的烤箱，这款5升设备可能不值得占用台面空间。",
+        "missing_information": "目前未知的关键信息包括：炸篮是否支持洗碗机清洗还是只能手洗；标注的5升容量是总容积还是可一次制作三人份餐食的实际可用容量；不粘涂层的耐用性如何；产品的保修政策是什么。"
+      }
+    },
+    {
+      "persona_id": "casey",
+      "name": "Casey",
+      "segment": "已有烤箱、低购买意愿",
+      "public_speech": [
+        "B is clearer for me, because it gives the kitchen-fit facts: 5 L capacity and the 28 × 32 cm footprint. A just says 'everyday cooking, less fuss,' which is vague. But purchase intent is NO. I already have a convection oven I cook with regularly, and I dislike redundant gadgets. I would also need clear warranty terms, material/coating information, dishwasher-safe confirmation for the basket, and some real performance data before spending $69.99. The listing does not supply any of that, and I am not interested in vague health or energy-saving claims without proof. So the concept communicates fit better, but it does not give me a reason to buy."
+      ],
+      "extracted": {
+        "choice": "B",
+        "purchase_intent": "NO",
+        "justification": "B的信息更清晰，它直接给出了5L容量和28×32cm台面占地面积这类判断厨房适配性的实用事实；A只模糊强调“日常烹饪少麻烦”，属于空洞的营销话术，没有提供实际决策需要的信息。但即便B的信息传达更清晰，也没有给出足够的购买理由。",
+        "objections": "说话人已经有日常使用的对流烤箱，不想要功能冗余的小家电；同时不接受没有实据的模糊健康或节能宣传，不愿意在缺少核心产品信息的情况下花69.99美元购买该空气炸锅。",
+        "missing_information": "清单没有提供保修条款、材质/涂层相关信息、炸篮是否可放入洗碗机清洗的确认、以及真实性能测试数据，这些都是说话人购买前需要明确的内容。"
+      }
+    }
+  ],
+  "metadata": {
+    "model": "doubao-seed-2.1-lite",
+    "created_at": "2026-12-19T01:25:55.994687+00:00",
+    "market": "US",
+    "status": "complete",
+    "tinytroupe_commit": "8449140d1fef6be67660baff49eb4f68dead0782"
+  }
+}

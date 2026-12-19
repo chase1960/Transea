@@ -1,0 +1,8 @@
+{
+  "product_name": "电热水壶", "origin": "CN", "destination": "DE",
+  "voltage": 220, "supply": "AC", "power": 1500, "capacity_l": 1.5,
+  "materials": ["不锈钢", "塑料"], "food_contact": true, "wireless": null,
+  "sales_channel": "Amazon", "launch_period_days": 90, "packaged": true,
+  "test_results": {"LVD": "not_started"},
+  "provenance": {"voltage": {"source": "演示规格书", "confidence": 0.98}}
+}

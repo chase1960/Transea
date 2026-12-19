@@ -1,0 +1,16 @@
+.runtime/
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.env
+.env.*
+/config.ini
+outputs/
+var/
+*.sqlite*
+*.log
+gongyinglian/data/
+hegui/backend/data/
+ERP/.local/
+vendor/TinyTroupe/tinytroupe/**/api_cache*

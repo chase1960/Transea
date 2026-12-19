@@ -1,0 +1,34 @@
+[
+  {
+    "name": "TinyTroupe",
+    "url": "https://github.com/microsoft/TinyTroupe",
+    "license": "MIT",
+    "path": "vendor/TinyTroupe",
+    "commit": "8449140d1fef6be67660baff49eb4f68dead0782",
+    "integration": "真实消费者模拟：3份访谈与3份概念比较已完成"
+  },
+  {
+    "name": "comtradeapicall",
+    "url": "https://github.com/uncomtrade/comtradeapicall",
+    "license": "MIT",
+    "path": "vendor/comtradeapicall",
+    "commit": "d8b19588986405df8c3c94062bd73fd08b9110cd",
+    "integration": "官方贸易SDK：已接入并抓取"
+  },
+  {
+    "name": "fabric.js",
+    "url": "https://github.com/fabricjs/fabric.js",
+    "license": "MIT",
+    "path": "vendor/fabric.js",
+    "commit": "9745bcddc810e11f5458997e55ff73948449c94b",
+    "integration": "本地可编辑概念包装画布"
+  },
+  {
+    "name": "docling",
+    "url": "https://github.com/docling-project/docling",
+    "license": "MIT",
+    "path": "vendor/docling",
+    "commit": "c45fb81d1e6d2ae927c90759a9bc6e6c31b37ce0",
+    "integration": "Markdown资料解析：已接入并验证"
+  }
+]

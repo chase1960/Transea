@@ -1,0 +1,28 @@
+{
+  "provenance": "全部为工程演示假设，尚未接入企业真实产品、报价与认证资料。",
+  "product": {
+    "id": "AF-50-DEMO", "brand": "HEARTH", "category": "空气炸锅", "capacity_l": 5,
+    "power_w": 1500, "voltage": 120, "frequency_hz": 60, "plug": "US",
+    "basket": "removable non-stick basket", "width_cm": 28, "depth_cm": 32,
+    "dishwasher_safe": false, "evidence": [],
+    "original_copy": "匠心智造，轻松烹饪，守护全家健康",
+    "hs_candidate": "851660",
+    "hs_note": "仅为待报关人员确认的候选税目；该税目包含其他电烹饪器具，贸易额不等于空气炸锅市场规模。"
+  },
+  "markets": [
+    {"id": "US", "name": "美国", "reporter": "842", "currency": "USD", "language": "English", "voltage": 120, "frequency_hz": 60, "plug": "US", "channel": "跨境零售概念演示，渠道待企业确认", "price": 69.99, "usd_per_currency": 1, "base_freight_usd": 8},
+    {"id": "DE", "name": "德国", "reporter": "276", "currency": "EUR", "language": "German", "voltage": 230, "frequency_hz": 50, "plug": "EU", "channel": "跨境零售概念演示，渠道待企业确认", "price": 69.99, "usd_per_currency": 1.08, "base_freight_usd": 10},
+    {"id": "GB", "name": "英国", "reporter": "826", "currency": "GBP", "language": "English", "voltage": 230, "frequency_hz": 50, "plug": "UK", "channel": "跨境零售概念演示，渠道待企业确认", "price": 59.99, "usd_per_currency": 1.27, "base_freight_usd": 9}
+  ],
+  "concepts": [
+    {"id": "A", "headline": "Everyday cooking, less fuss.", "body": "A 5 L air fryer with a removable basket. Make room for everyday meals.", "hypothesis": "用日常烹饪场景帮助消费者理解用途；不承诺未经验证的时间、健康或节能收益。"},
+    {"id": "B", "headline": "Know what fits your kitchen.", "body": "5 L capacity. 28 × 32 cm countertop footprint. Removable basket, clearly explained.", "hypothesis": "突出可核对的容量与占地，测试规格透明能否减少购买疑虑。"}
+  ],
+  "personas": [
+    {"id": "alex", "name": "Alex", "age": 27, "segment": "租房独居、预算谨慎", "occupation": "Customer support specialist", "profile": "Lives alone in a rented US apartment. Cooks two or three evenings a week, has limited countertop space and a working small oven. Can spend at most USD 75 on a new appliance. Does not need to buy one now; dislikes complicated cleanup. Never assume a specific brand preference."},
+    {"id": "jordan", "name": "Jordan", "age": 38, "segment": "双职工、三口之家", "occupation": "Operations coordinator", "profile": "Lives in a US household of two adults and one school-age child. Shares purchasing and cooking decisions with a partner. Weekday meals are rushed, but the family already owns a working oven. Budget is up to USD 100 if the appliance has a useful role. Needs to understand usable basket size, cleaning and durability. Does not assume that air frying is healthy."},
+    {"id": "casey", "name": "Casey", "age": 51, "segment": "已有烤箱、低购买意愿", "occupation": "Bookkeeper", "profile": "Lives with a partner in the US and cooks regularly using an existing convection oven. Has room in the kitchen but dislikes redundant gadgets. Could afford USD 120 but would rather buy nothing without a clear reason. Is skeptical of health and energy-saving claims. Wants clear warranty and material information before purchasing."}
+  ],
+  "costs": {"factory_usd": 21, "packaging_usd": 1.5, "channel_rate": 0.15, "returns_rate": 0.04, "tax_duty_reserve_rate": 0.12, "fixed_usd": 3500, "moq": 500, "production_days": 25, "shipping_days": 30},
+  "cost_note": "汇率、售价、物流、税费预留、成本、MOQ和交期均为假设；税费预留不是税率或清关报价。零售价须先换算为美元。"
+}

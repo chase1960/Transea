@@ -1,0 +1,25 @@
+# Core demo dependencies; vendor/TinyTroupe is imported from its pinned checkout.
+fastapi
+uvicorn
+openai>=1.65
+pandas
+openpyxl>=3.1
+httpx
+tiktoken
+msal
+rich
+requests
+chevron
+llama-index-core
+llama-index-embeddings-openai
+llama-index-readers-web
+pypandoc
+python-docx
+markdown
+matplotlib
+seaborn
+pydantic>=2.5
+textdistance
+scipy
+pytest
+ipython
