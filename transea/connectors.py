@@ -37,6 +37,23 @@ def supply_decision(payload):
     return request("POST", url + "/api/decisions", timeout=75, json=payload)
 
 
+def tracked_supply(order):
+    url = os.getenv("TRANSEA_ORDER_SUPPLY_URL")
+    if not url:
+        raise HTTPException(503, "尚未配置出海单排程读取服务")
+    token = os.getenv("TRANSEA_ORDER_SUPPLY_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    partner = request("GET", url, headers=headers, timeout=30,
+                      params={"order_number": order["number"], "sku": order["sku"],
+                              "quantity": order["quantity"], "market": order["market"]})
+    if not isinstance(partner, dict) or any(partner.get(field) != expected for field, expected in {
+        "order_number": order["number"], "sku": order["sku"], "quantity": order["quantity"],
+        "market": order["market"], "status": "scheduled",
+    }.items()) or partner.get("simulated") is not False:
+        raise HTTPException(502, "排程回执与出海单不符，或仍为模拟数据")
+    return {key: partner.get(key) for key in ("plan_ref", "source_system", "expected_ship_on")}
+
+
 def ai_requirements(contact):
     key = os.getenv("TRANSEA_CRM_API_KEY")
     if not key:
@@ -148,7 +165,7 @@ def discover(company, market):
                 found[source] = {"name": item.get("title", source), "platform": platform,
                                  "summary": description, "source": source, "chat": chat,
                                  "score": 2 * match + signal, "intent": "待沟通验证"}
-    return sorted(found.values(), key=lambda row: (-row["score"], row["source"]))[:5]
+    return sorted(found.values(), key=lambda row: (-row["score"], row["source"]))
 
 
 def dispatch(action):
@@ -164,6 +181,23 @@ def dispatch(action):
     if result.get("status") != "sent" or not result.get("receipt"):
         raise HTTPException(502, "发送网关未返回有效回执")
     return {"status": "sent", "receipt": str(result["receipt"])[:200]}
+
+
+def message_status(action_id):
+    url = os.getenv("TRANSEA_MESSAGE_STATUS_URL")
+    if not url:
+        return {"status": "unknown", "detail": "未配置渠道回执查询"}
+    token = os.getenv("TRANSEA_MESSAGE_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    result = request("GET", url, params={"idempotency_key": action_id}, headers=headers)
+    if isinstance(result, dict) and result.get("idempotency_key") == action_id:
+        if result.get("status") == "sent" and result.get("receipt"):
+            return {"status": "sent", "receipt": str(result["receipt"])[:200]}
+        if result.get("status") == "not_received" and result.get("final") is True:
+            return {"status": "not_received"}
+        if result.get("status") == "rejected":
+            return {"status": "failed", "detail": "渠道已确认拒绝发送"}
+    return {"status": "unknown", "detail": "渠道暂未提供可确认的发送回执"}
 
 
 def media(action, out):

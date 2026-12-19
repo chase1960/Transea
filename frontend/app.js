@@ -96,7 +96,7 @@ async function approved(spec) {
   if (result.status === 'manual' && result.recipient) {
     window.open(safeLink(result.recipient),'_blank','noopener,noreferrer');
   }
-  if (result.status === 'failed') throw new Error(result.detail || '执行失败');
+  if (['failed','needs_review'].includes(result.status)) throw new Error(result.detail || '执行失败');
   notice(({declined:'已取消', generated:'素材已生成', created:'出海单已创建', sent:'发送成功',
     manual:'请在打开的会话中发送已确认话术'})[result.status] || '已记录授权');
   return result;
@@ -275,7 +275,7 @@ async function crm(token) {
 async function tracking(token) {
   const [flow, inbox]=await Promise.all([api(path('workflow')),api(path('notifications'))]);
   if(token!==state.token) return;
-  const labels={pending:'未开始',active:'进行中',done:'已完成',blocked:'卡点'};
+  const labels={pending:'未开始',active:'进行中',done:'已完成',blocked:'卡点',waiting:'外部等待'};
   shell('tracking',`<div class="grid">
     ${card('流程节点', `<form id="project" class="form"><div class="row">
       <label>项目名称<input name="title" required></label>

@@ -2,40 +2,31 @@
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from threading import Event, Thread
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
 import json
 import logging
 import os
 import re
-import subprocess
-import sys
 import time
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
 
 from engineering.domain import ROOT, Scenario, evaluate
-from . import connectors, crm, research, workflow
+from . import connectors, crm, feedback, jobs, orders, research, workflow
+from .api_contract import Company, Input, Long, Market, Short
+from .order_api import router as order_router
 from .catalog import CAMPAIGNS, COMPANIES, MARKETS
 from .store import database_path, db, get, initialize, listing, save, update
 
 log = logging.getLogger(__name__)
 SITE = ROOT / "frontend"
-Market = Literal["US", "DE", "GB"]
-Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
-Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
-
-
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-
-
 class SimInput(Input):
     market: Market
     prices: list[float] = Field(min_length=2, max_length=3)
@@ -103,10 +94,27 @@ class ProjectInput(Input):
     owners: dict[Literal["discovery", "compliance", "sales", "purchase", "delivery"], Short] = Field(default_factory=dict)
     factor: float = Field(1.5, gt=1, le=10)
     cooldown_hours: float = Field(24, ge=1, le=720)
+    clock: Literal["elapsed", "business"] = "elapsed"
+    timezone: Short = "UTC"
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_zone(cls, zone):
+        try:
+            return ZoneInfo(zone).key
+        except (ValueError, ZoneInfoNotFoundError):
+            raise ValueError("请提供有效的 IANA 时区，例如 Asia/Shanghai") from None
 
 
-class OrderInput(Input):
-    sentence: Long
+class WaitInput(Input):
+    waiting: bool
+    reason: Short | None = None
+
+    @model_validator(mode="after")
+    def reason_required(self):
+        if self.waiting and not self.reason:
+            raise ValueError("暂停时请填写外部等待原因")
+        return self
 
 
 class Approved(Input):
@@ -118,19 +126,23 @@ class ApprovalInput(Input):
     target: Short | None = None
     scene: Literal["solo", "family", "shop"] | None = None
     sentence: Long | None = None
+    contact_id: Short | None = None
+    experiment_id: Short | None = None
+    offer_id: Short | None = None
+
+    @model_validator(mode="after")
+    def order_references(self):
+        if self.kind != "order" and (self.contact_id or self.experiment_id or self.offer_id):
+            raise ValueError("只有出海单草案可指定客户或报价组合")
+        if bool(self.experiment_id) != bool(self.offer_id):
+            raise ValueError("请同时提供预演编号与报价组合")
+        if self.experiment_id and not self.contact_id:
+            raise ValueError("关联报价组合时请指定联系人")
+        return self
 
 
 class DecisionInput(Input):
     decision: Literal["approve", "decline"]
-
-
-def owner_company(company: str):
-    if company not in COMPANIES:
-        raise HTTPException(404, "企业不存在")
-    return company
-
-
-Company = Annotated[str, Depends(owner_company)]
 
 
 def var_path():
@@ -149,6 +161,7 @@ def timer(stop):
 @asynccontextmanager
 async def lifespan(app):
     initialize()
+    orders.migrate_legacy()
     stop = Event()
     hegui_stop = Event()
     collector = None
@@ -158,18 +171,27 @@ async def lifespan(app):
         collector.start()
     worker = Thread(target=timer, args=(stop,), name="workflow-reminders", daemon=True)
     worker.start()
+    runners = []
+    if os.getenv("TRANSEA_EMBEDDED_WORKERS", "1") == "1":
+        for kind in ("simulation", "message"):
+            runner = Thread(target=jobs.run_loop, args=(stop, kind), name=f"jobs-{kind}", daemon=True)
+            runner.start()
+            runners.append(runner)
     try:
         yield
     finally:
         stop.set()
         hegui_stop.set()
         worker.join(timeout=2)
+        for runner in runners:
+            runner.join(timeout=2)
         if collector:
             collector.join(timeout=2)
 
 
 app = FastAPI(title="Transea 出海增长 API", version="1.0.0", lifespan=lifespan)
 app.mount("/assets", StaticFiles(directory=SITE), name="assets")
+app.include_router(order_router)
 
 
 @app.get("/", include_in_schema=False)
@@ -189,43 +211,24 @@ def companies():
     return {"companies": list(COMPANIES.values()), "markets": MARKETS}
 
 
-def job_result(company, job_id, spec):
-    folder = var_path() / "simulations" / job_id
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        input_file = folder / "input.json"
-        output = folder / "result.json"
-        input_file.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
-        with (folder / "worker.log").open("wb") as log_stream:
-            subprocess.run([sys.executable, "-m", "transea.simulation_worker", str(input_file), str(output)],
-                           cwd=ROOT, stdout=log_stream, stderr=subprocess.STDOUT,
-                           check=True, timeout=480)
-        result = json.loads(output.read_text(encoding="utf-8"))
-        job = {"id": job_id, "status": result["status"], "result": result}
-    except (OSError, subprocess.SubprocessError, ValueError):
-        job = {"id": job_id, "status": "failed", "detail": "请检查 TinyTroupe 依赖、模型凭据和本地任务日志"}
-    with db(write=True) as conn:
-        update(conn, job_id, job)
-
-
 @app.get("/api/{company}/research/archive")
 def archives(company: Company):
     return research.archived() if company == "hearth" else {"source": "none", "profiles": [], "offers": []}
 
 
 @app.post("/api/{company}/research/jobs", status_code=202)
-def start_simulation(company: Company, spec: SimInput, tasks: BackgroundTasks):
+def start_simulation(company: Company, spec: SimInput):
     now = time.time()
-    entry = {"id": uuid4().hex, "status": "running", "started": now, "market": spec.market}
+    entry = {"id": uuid4().hex, "status": "running", "queue_state": "queued", "started": now, "market": spec.market}
+    payload = {"company": company, "market": spec.market,
+               "offers": [{"id": f"offer_{i + 1}", "price": price} for i, price in enumerate(spec.prices)]}
     with db(write=True) as conn:
-        running = next((j for j in listing(conn, company, "simulation")
-                        if j["status"] == "running" and now - j["started"] < 510), None)
+        running = conn.execute("""SELECT 1 FROM jobs WHERE company=? AND kind='simulation'
+                                  AND state IN ('queued','working')""", (company,)).fetchone()
         if running:
             raise HTTPException(409, "该企业已有进行中的市场预演")
         save(conn, entry["id"], company, "simulation", entry, now)
-    payload = {"company": company, "market": spec.market,
-               "offers": [{"id": f"offer_{i + 1}", "price": price} for i, price in enumerate(spec.prices)]}
-    tasks.add_task(job_result, company, entry["id"], payload)
+        jobs.enqueue(conn, entry["id"], company, "simulation", payload, now)
     return entry
 
 
@@ -233,9 +236,15 @@ def start_simulation(company: Company, spec: SimInput, tasks: BackgroundTasks):
 def simulations(company: Company):
     now = time.time()
     with db() as conn:
-        jobs = listing(conn, company, "simulation", 20)
-    return [j | {"status": "interrupted"} if j["status"] == "running" and now - j["started"] >= 510
-            else j for j in jobs]
+        records = listing(conn, company, "simulation", 20)
+        active = {row["id"]: row["state"] for row in conn.execute(
+            "SELECT id,state FROM jobs WHERE company=? AND kind='simulation' AND state<>'done'", (company,))}
+    for record in records:
+        if record["id"] in active:
+            record["queue_state"] = active[record["id"]]
+        elif record["status"] == "running" and now - record["started"] >= 510:
+            record["status"] = "interrupted"
+    return records
 
 
 @app.get("/api/{company}/compliance")
@@ -307,9 +316,8 @@ def plans(company: Company, market: Market = "US"):
     with db() as conn:
         search = next((run for run in listing(conn, company, "lead_search", 100) if run["market"] == market), None)
         leads = [get(conn, key, company, "lead") for key in search["ids"]] if search else []
-        leads = [lead for lead in leads if lead]
-    search_runs = sorted(leads, key=lambda row: (-row["score"], row["source"]))
-    return {"leads": search_runs[:5],
+        ranked = feedback.rank(conn, company, market, [lead for lead in leads if lead])
+    return {"leads": ranked[:5],
             "campaigns": CAMPAIGNS if company == "hearth" else {},
             "greeting": "Hi, I work with Horizon industrial cleaning equipment. Are you evaluating floor-sweeping options for your facility?"}
 
@@ -324,13 +332,19 @@ def search_leads(company: Company, spec: MarketInput):
     with db(write=True) as conn:
         for item in rows:
             key = sha256(f"{company}:{spec.market}:{item['source']}".encode()).hexdigest()
-            item.update(id=key, market=spec.market, found=now)
+            item.update(id=key, market=spec.market, found=now, match_score=item["score"])
             if get(conn, key, company, "lead"):
                 update(conn, key, item)
             else:
                 save(conn, key, company, "lead", item, now)
-        save(conn, uuid4().hex, company, "lead_search", {"market":spec.market,"ids":[row["id"] for row in rows]}, now)
-    return rows
+        ranked = feedback.rank(conn, company, spec.market, rows, now)
+        save(conn, uuid4().hex, company, "lead_search", {
+            "market": spec.market, "ids": [row["id"] for row in ranked],
+            "ranking": [{"id": row["id"], "match_score": row["match_score"],
+                         "feedback_score": row["feedback_score"], "rank": i}
+                        for i, row in enumerate(ranked, 1)],
+        }, now)
+    return ranked[:5]
 
 
 @app.get("/api/{company}/contacts")
@@ -394,12 +408,21 @@ def preview(company: Company, spec: ApprovalInput):
         elif spec.kind == "order":
             if not spec.sentence:
                 raise HTTPException(422, "请输入出海需求")
-            item["order"] = order_draft(company, spec.sentence)
+            draft = order_draft(company, spec.sentence)
+            if spec.contact_id:
+                draft["customer"] = orders.customer_snapshot(conn, company, spec.contact_id)
+                linked = get(conn, draft["customer"].get("lead_id"), company, "lead")
+                if linked and linked["market"] != draft["market"]:
+                    raise HTTPException(422, "订单市场与潜客市场不一致")
+            if spec.experiment_id:
+                draft["experiment"] = orders.validate_experiment(
+                    conn, company, spec.experiment_id, spec.offer_id, draft["market"], draft["sku"])
+            item["order"] = draft
         elif spec.kind == "greet":
             lead = get(conn, spec.target, company, "lead")
             if not lead:
                 raise HTTPException(404, "请选择检索结果中的真实潜客")
-            item.update(recipient=lead["chat"], text="Hi, I work with Horizon industrial cleaning equipment. "
+            item.update(recipient=lead["chat"], lead_id=lead["id"], text="Hi, I work with Horizon industrial cleaning equipment. "
                         "Are you evaluating floor-sweeping options for your facility?")
         else:
             contact = next((r for r in crm.contacts(company) if r["id"] == spec.target), None)
@@ -409,64 +432,113 @@ def preview(company: Company, spec: ApprovalInput):
             profile = connectors.platform_profile(contact["profile_url"]) if contact.get("profile_url") else None
             if not lead and not profile:
                 raise HTTPException(422, "请关联潜客或录入公开渠道资料链接")
-            item.update(recipient=lead["chat"] if lead else profile[2], contact_id=contact["id"], contact_updated=contact["updated"],
+            item.update(recipient=lead["chat"] if lead else profile[2], contact_id=contact["id"],
+                        lead_id=lead["id"] if lead else None, contact_updated=contact["updated"],
                         text=("Would a concise product specification help with your evaluation?"
                               if contact["segment"] == "light" else
                               "Are you still exploring this product category? If your priorities changed, we'd be glad to hear what matters now."))
         return save(conn, item["id"], company, "approval", item, time.time())
 
 
+@app.get("/api/{company}/approvals/{action_id}")
+def approval_status(company: Company, action_id: str):
+    with db() as conn:
+        return require_approval(conn, company, action_id)
+
+
+def require_approval(conn, company, action_id):
+    item = get(conn, action_id, company, "approval")
+    if not item:
+        raise HTTPException(404, "授权草案不存在")
+    return item
+
+
+def check_dispatch(conn, company, item):
+    key = item["id"]
+    contact_id = item.get("contact_id")
+    if contact_id:
+        contact = get(conn, contact_id, company, "contact")
+        if not contact or contact["updated"] != item["contact_updated"]:
+            raise HTTPException(409, "客户记录已更新，请重新预览")
+    existing = conn.execute("""
+        SELECT 1 FROM records WHERE kind='approval' AND id<>? AND company=?
+          AND (
+            (json_extract(payload,'$.recipient')=? AND json_extract(payload,'$.text')=?
+             AND json_extract(payload,'$.status') IN ('processing','needs_review'))
+            OR (json_extract(payload,'$.contact_id')=?
+                AND (json_extract(payload,'$.status') IN ('processing','needs_review')
+                  OR (json_extract(payload,'$.contact_updated')=? AND json_extract(payload,'$.status')='sent')))
+          ) LIMIT 1
+    """, (key, company, item["recipient"], item["text"], contact_id, item.get("contact_updated"))).fetchone()
+    if existing:
+        raise HTTPException(409, "有相同授权正在处理或等待渠道对账")
+
+
 @app.post("/api/{company}/approvals/{action_id}")
 def decide(company: Company, action_id: str, decision: DecisionInput):
+    now = time.time()
     with db(write=True) as conn:
-        item = get(conn, action_id, company, "approval")
-        if not item:
-            raise HTTPException(404, "授权草案不存在")
+        item = require_approval(conn, company, action_id)
         if item["status"] != "pending":
             return item
         if decision.decision == "decline":
             item.update(status="declined")
             update(conn, action_id, item)
             return item
-        if time.time() - item.get("created", 0) > 1800:
+        if now - item.get("created", 0) > 1800:
             raise HTTPException(409, "授权预览已过期，请重新生成")
         if item["kind"] == "order":
-            order = item["order"]
-            label = f'{order["market"]} · {order["sku"]} × {order["quantity"]}'
-            project = workflow.create_in_transaction(conn, company, label, {}, 1.5, 24, time.time())
-            item.update(status="created", project=project, approved_at=time.time())
+            order, project = orders.create(conn, company, item, now)
+            item.update(status="created", project=project, order_id=order["id"],
+                        order_number=order["number"], approved_at=now)
             update(conn, action_id, item)
             return item
-        if item["kind"] == "followup":
-            contact = get(conn, item["contact_id"], company, "contact")
-            if not contact or contact["updated"] != item["contact_updated"]:
-                raise HTTPException(409, "客户记录已更新，请重新预览")
-            claimed = conn.execute("""SELECT 1 FROM records WHERE kind=\'approval\' AND id<>?
-                AND company=? AND json_extract(payload, \'$.contact_id\')=?
-                AND json_extract(payload, \'$.contact_updated\')=?
-                AND json_extract(payload, \'$.status\') IN (\'processing\',\'sent\')""",
-                (action_id, company, item["contact_id"], item["contact_updated"])).fetchone()
-            if claimed:
-                raise HTTPException(409, "该客户已有发送中的授权")
-        item.update(status="processing", approved_at=time.time())
+        is_message = item["kind"] in {"greet", "followup"}
+        if is_message:
+            check_dispatch(conn, company, item)
+            jobs.enqueue(conn, action_id, company, "message", item, now)
+        item.update(status="processing", approved_at=now)
         update(conn, action_id, item)
+    if is_message:
+        if os.getenv("TRANSEA_EMBEDDED_WORKERS", "1") == "1" and not jobs.run_one(action_id):
+            # The embedded worker may have just claimed it. Keep fast replies compatible with the UI.
+            for _ in range(8):
+                item = approval_status(company, action_id)
+                if item["status"] != "processing":
+                    return item
+                time.sleep(0.125)
+        return approval_status(company, action_id)
     try:
-        if item["kind"] in {"image", "video"}:
-            result = connectors.media(item, var_path() / "media" / action_id)
-        else:
-            result = connectors.dispatch(item)
+        result = connectors.media(item, var_path() / "media" / action_id)
     except HTTPException as exc:
         result = {"status": "failed", "detail": exc.detail}
     except Exception:
-        log.exception("Approved action failed")
-        result = {"status": "failed", "detail": "执行失败，请查看本地服务日志"}
+        log.exception("Approved media action failed")
+        result = {"status": "failed", "detail": "素材生成失败，请查看本地服务日志"}
     with db(write=True) as conn:
         item.update(result)
-        if item["kind"] == "followup" and item["status"] == "sent":
-            contact = get(conn, item["contact_id"], company, "contact")
-            if contact and contact["updated"] == item["contact_updated"]:
-                contact.update(last_contact=datetime.now(timezone.utc).isoformat(), updated=time.time())
-                update(conn, contact["id"], contact)
+        update(conn, action_id, item)
+    return item
+
+
+@app.post("/api/{company}/approvals/{action_id}/reconcile", status_code=202)
+def reconcile_approval(company: Company, action_id: str, spec: Approved):
+    if not os.getenv("TRANSEA_MESSAGE_STATUS_URL"):
+        raise HTTPException(503, "尚未配置渠道回执查询地址")
+    now = time.time()
+    with db(write=True) as conn:
+        item = require_approval(conn, company, action_id)
+        if item["kind"] not in {"greet", "followup"} or item["status"] not in {"needs_review", "processing"}:
+            raise HTTPException(409, "该授权不需要渠道对账")
+        exists = conn.execute("SELECT state FROM jobs WHERE id=? AND kind='message'", (action_id,)).fetchone()
+        if exists and exists["state"] != "done":
+            return item
+        if not exists:
+            jobs.enqueue(conn, action_id, company, "message", item, now)
+        if not exists or exists["state"] == "done":
+            conn.execute("""UPDATE jobs SET state='queued', available=?, claim=NULL, lease_until=NULL,
+                            recovery_checks=1, updated=? WHERE id=?""", (now, now, action_id))
+        item.update(status="processing", delivery_state="reconciling")
         update(conn, action_id, item)
     return item
 
@@ -492,12 +564,18 @@ def projects(company: Company):
 
 @app.post("/api/{company}/workflow", status_code=201)
 def create_project(company: Company, spec: ProjectInput):
-    return workflow.create(company, spec.title, spec.owners, spec.factor, spec.cooldown_hours)
+    return workflow.create(company, spec.title, spec.owners, spec.factor, spec.cooldown_hours,
+                           spec.clock, spec.timezone if spec.clock == 'business' else 'UTC')
 
 
 @app.post("/api/{company}/workflow/nodes/{node_id}/complete")
 def complete(company: Company, node_id: str):
-    return workflow.complete(company, node_id)
+    return workflow.complete(company, node_id, guard=orders.require_milestone)
+
+
+@app.put("/api/{company}/workflow/nodes/{node_id}/wait")
+def wait_on_node(company: Company, node_id: str, spec: WaitInput):
+    return workflow.set_wait(company, node_id, spec.waiting, spec.reason)
 
 
 @app.get("/api/{company}/notifications")

@@ -43,6 +43,7 @@ node gongyinglian/server.mjs
 ## 实现文档
 
 - [PRD 验收映射及产品说明](docs/implementation.md)
+- [订单追踪、任务恢复、卡点规则与反馈 API](docs/backend-operations.md)
 - [TinyTroupe 源码与 MIT 许可证](vendor/TinyTroupe/LICENSE)
 - [原合规后端说明](hegui/backend/README.md)
 - [原 Odoo 工程说明](ERP/README.md)
