@@ -52,3 +52,7 @@ node gongyinglian/server.mjs
 .\.venv\Scripts\python.exe -m pip install pytest
 .\.venv\Scripts\python.exe -m pytest -q tests/test_platform.py
 ```
+
+## 复测前端关键路径
+
+安装 Python 的 Playwright 包后运行 `python scripts/check_workflow.py`。Windows 默认使用本机 Edge，测试会启动临时的 API、供应链演示服务和数据库。覆盖桌面端预演状态、宣传图下载与人工触达，以及手机端从客户建单、催办、暂停与恢复到归档凭证、签收和反馈的流程。测试使用演示资料和隔离数据库。

@@ -21,6 +21,7 @@ const safeLink = (url) => {
 const company = () => state.catalog.companies.find(c => c.id === state.company);
 let noticeTimer;
 let pollTimer;
+const trackingUrl = (id) => id ? '#tracking?order='+encodeURIComponent(id) : '#tracking';
 function notice(message) {
   const box = el('notification');
   box.textContent = message; box.hidden = false;
@@ -33,11 +34,37 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const data = await res.json();
   if (!res.ok) {
     const msg = Array.isArray(data.detail) ? data.detail.map(item => item.msg).join('、') : data.detail;
-    throw new Error(msg || '请求失败');
+    const error=new Error(msg || '请求失败');
+    error.status=res.status;
+    throw error;
   }
   return data;
 }
 const path = (suffix) => `/api/${state.company}/${suffix}`;
+function issueKey(form, prefix) {
+  form.dataset.eventId ||= prefix+'-'+crypto.randomUUID();
+  return form.dataset.eventId;
+}
+function operationResult(root, result) {
+  const host = el('operation-result');
+  if (!host) return;
+  host.hidden=false;
+  const states = {manual:'请在渠道会话中发送已确认话术', processing:'已提交，等待渠道回执',
+    needs_review:'渠道结果待核对', sent:'发送成功', failed:'发送失败'};
+  host.innerHTML = card('触达状态', `<p>${esc(states[result.status] || result.status)}</p>
+    ${result.detail? `<p class="muted">${esc(result.detail)}</p>` : ''}
+    ${result.status==='manual'? `<pre>${esc(result.text)}</pre><a class="button" href="${safeLink(result.recipient)}" target="_blank" rel="noopener noreferrer">打开渠道会话 ↗</a>` : ''}
+    ${result.status==='processing'? '<button type="button" id="refresh-operation" class="secondary">刷新发送状态</button>' : ''}`);
+  const statusButton=el('refresh-operation');
+  if(statusButton) statusButton.onclick=async()=>{
+    try {
+      statusButton.disabled=true;
+      const latest=await api(root+'/'+result.id);
+      if(host.isConnected) operationResult(root,latest);
+    } catch(error) {notice(error.message);}
+    finally {statusButton.disabled=false;}
+  };
+}
 const card = (title, content, extra='') => `<section class="card ${extra}"><h2>${esc(title)}</h2>${content}</section>`;
 const empty = (text) => `<p class="muted">${esc(text)}</p>`;
 function table(headers, body, absent) {
@@ -81,10 +108,15 @@ function shell(page, body) {
 }
 async function approved(spec) {
   const targetCompany = state.company;
+  const pageToken = state.token;
   const root = `/api/${targetCompany}/approvals`;
   const pending = await api(root, spec);
   const text = pending.campaign ? pending.campaign.headline + '\n' + pending.campaign.body :
-    pending.order ? `${state.catalog.markets[pending.order.market].name} / ${pending.order.sku} / ${pending.order.quantity} 件` :
+    pending.order ? [
+      `${state.catalog.markets[pending.order.market].name} / ${pending.order.sku} / ${pending.order.quantity} 件`,
+      pending.order.customer ? `客户 ${pending.order.customer.name} / 销售 ${pending.order.customer.sales_owner}` : '',
+      pending.order.experiment ? `报价组合 ${pending.order.experiment.price} ${pending.order.experiment.currency}` : '',
+    ].filter(Boolean).join('\n') :
     `${pending.recipient}\n\n${pending.text}`;
   const decision = await confirmation({ title:'确认执行', description:'核对目标和内容后继续。', detail:text,
     approve:{image:'好的，请帮我生成图片',video:'好的，请帮我生成短视频',greet:'好的，请帮我发送',
@@ -93,12 +125,13 @@ async function approved(spec) {
   if (result.status === 'generated') {
     const a = document.createElement('a'); a.href = root+'/'+result.id+'/media'; a.download = result.filename; a.click();
   }
-  if (result.status === 'manual' && result.recipient) {
-    window.open(safeLink(result.recipient),'_blank','noopener,noreferrer');
+  if (['greet','followup'].includes(spec.kind) && result.status !== 'declined') {
+    if(pageToken===state.token) operationResult(root,result);
+  } else if (result.status === 'failed') {
+    throw new Error(result.detail || '执行失败');
   }
-  if (['failed','needs_review'].includes(result.status)) throw new Error(result.detail || '执行失败');
   notice(({declined:'已取消', generated:'素材已生成', created:'出海单已创建', sent:'发送成功',
-    manual:'请在打开的会话中发送已确认话术'})[result.status] || '已记录授权');
+    manual:'请点击打开渠道会话', processing:'已提交，等待渠道回执', needs_review:'渠道结果待核对', failed:'发送失败'})[result.status] || '已记录授权');
   return result;
 }
 function info() {
@@ -107,7 +140,11 @@ function info() {
     <p class="muted">${esc(item.description)}</p><ul>${item.facts.map(fact=>`<li>${esc(fact)}</li>`).join('')}</ul>
     <button data-company="${item.id}" class="${state.company===item.id?'secondary':''}">${state.company===item.id?'当前企业':'切换到此企业'}</button>`)).join('')}</div>`);
   bind('[data-company]','click',node=>{
-    state.company=node.dataset.company; localStorage.setItem('company', state.company); return render();
+    state.company=node.dataset.company;
+    state.editContact=null;
+    state.orderContact=null;
+    localStorage.setItem('company', state.company);
+    return render();
   });
 }
 function facts(values) {
@@ -126,7 +163,6 @@ async function market(token) {
   const profiles = sample?.profiles || [];
   const offers = latest?.offers || [];
   const status = jobs[0]?.status;
-  if (jobs.some(j=>j.status==='running')) pollTimer=setTimeout(()=>{ if(token===state.token) render(); },4500);
   const statuses={running:'模拟运行中',complete:'模拟已完成',partial_failure:'模拟有部分结果',failed:'模拟失败，请检查本地日志',interrupted:'模拟中断'};
   const simulated = profiles.length ? profiles.map(person=>`<article class="sub"><h3>${esc(person.name)} <small>${esc(person.segment)}</small></h3>
     ${person.features.map(feature=>pill(feature.feature)).join(' ')}<details><summary>查看对话提取的特征</summary>${facts(person.facts)}</details></article>`).join('') :
@@ -137,7 +173,8 @@ async function market(token) {
     <label>价格二<input name="second" type="number" min=".01" step=".01" required placeholder="69.99"></label>
     <label>价格三（可选）<input name="third" type="number" min=".01" step=".01" placeholder="89.99"></label>
     <button type="submit">运行预演</button></div></form>
-    <p class="muted">${esc(statuses[status] || '比较同一 SKU 的购买与询价反应。')}</p>
+    <p id="research-status" class="muted">${esc(statuses[status] || '比较同一 SKU 的购买与询价反应。')}</p>
+    <div><button type="button" id="show-research-results" class="secondary" hidden>查看最新预演结果</button></div>
     ${table(['市场、SKU、币种','价格','购买','询价','拒绝','未知'], offers.map(o=>
       `<tr><td>${o.tags.map(t=>pill(t)).join('')}</td><td>${o.price}</td><td>${o.buy}</td><td>${o.inquire}</td><td>${o.pass}</td><td>${o.unknown}</td></tr>`),
     '完成价格实验后显示方案。')}`);
@@ -159,6 +196,27 @@ async function market(token) {
       ${table(['信号','来源'], signals.items.map(r=>`<tr><td>${esc(r.headline)}</td><td>${esc(r.source)}</td></tr>`),'此市场尚未登记信号。')}
       ${signals.policy_replay.length?`<details><summary>合规模拟信号</summary>${signals.policy_replay.map(r=>`<p>${esc(r.title)} · ${esc(r.source)}</p>`).join('')}</details>`:''}`);
   shell('market',`<div class="grid">${profileCard}${pricing}${risks}${mood}</div>`);
+  bind('#show-research-results','click',render);
+  const running=jobs.find(job=>job.status==='running');
+  if(running){
+    const jobPath=path('research/jobs');
+    const poll=async()=>{
+      try {
+        const current=(await api(jobPath)).find(job=>job.id===running.id);
+        if(token!==state.token) return;
+        if(current && current.status!=='running'){
+          el('research-status').textContent=statuses[current.status] || '预演状态已更新';
+          el('show-research-results').hidden=false;
+          return;
+        }
+      } catch(error) {
+        if(token!==state.token) return;
+        el('research-status').textContent='暂时无法读取模拟状态，将自动重试';
+      }
+      if(token===state.token) pollTimer=setTimeout(poll,4500);
+    };
+    pollTimer=setTimeout(poll,4500);
+  }
   bind('#signal','submit',async form=>{await api(path('signals'),{...values(form),market:m});notice('已登记市场信号');await render();});
   bind('#simulation','submit',async form=>{
     const prices=Object.values(values(form)).filter(Boolean).map(Number);
@@ -200,9 +258,20 @@ async function market(token) {
   });
 }
 async function action(token) {
-  const data=await api(path('actions?market='+state.market));
+  const [data, contacts, simulations]=await Promise.all([
+    api(path('actions?market='+state.market)),api(path('contacts')),api(path('research/jobs')),
+  ]);
   if(token!==state.token) return;
-  const order=card('一句话下单',`<form id="order" class="form"><label>出海需求<input name="sentence" required placeholder="例如 向美国出货 500 台"></label><div><button type="submit">预览出海单</button></div></form>`);
+  const chosen=contacts.find(c=>c.id===state.orderContact);
+  const offers=simulations.filter(job=>['complete','partial_failure'].includes(job.status) && job.result?.market===state.market)
+    .flatMap(job=>(job.result.offers || []).map(offer=>({job:job.id,...offer})));
+  const order=card('一句话下单',`<form id="order" class="form">
+    <label>出海需求<input name="sentence" required placeholder="例如 向美国出货 500 台"></label>
+    <label>关联客户<select name="contact_id"><option value="">暂不关联</option>${contacts.map(c=>
+      `<option value="${esc(c.id)}" ${c.id===chosen?.id?'selected':''}>${esc(c.name)} · ${esc(c.sales_owner)}</option>`).join('')}</select></label>
+    ${offers.length?`<label>报价组合（可选）<select name="offer"><option value="">暂不关联</option>${offers.map((offer,i)=>
+      `<option value="${i}">${esc(offer.price)} ${esc(offer.currency)} · ${esc(offer.id)} · ${esc(offer.job.slice(0,8))}</option>`).join('')}</select></label>`:''}
+    <div><button type="submit">预览出海单</button></div></form>`);
   if(company().type==='B'){
     shell('action',`<div class="grid">${card('潜在顾客',`<p>${esc(data.greeting)}</p><p class="muted">是否帮你直接发送到对话框？</p>
       ${button('lead-search','在线检索前 5 位潜客')}
@@ -226,8 +295,17 @@ async function action(token) {
     bind('#make-video','click',()=>approved({kind:'video',scene:state.scene}));
     bind('#skip-media','click',()=>notice('保留当前营销方案'));
   }
-  bind('#order','submit',async form=>{const result=await approved({kind:'order',sentence:values(form).sentence});
-    if(result.status==='created') location.hash='tracking';});
+  view.insertAdjacentHTML('beforeend','<div id="operation-result" class="operation-result" hidden></div>');
+  bind('#order','submit',async form=>{
+    const {sentence,contact_id,offer}=values(form);
+    const selection=offer ? offers[Number(offer)] : null;
+    const result=await approved({kind:'order',sentence,contact_id:contact_id || null,
+      ...(selection ? {experiment_id:selection.job,offer_id:selection.id} : {})});
+    if(result.status==='created'){
+      state.orderContact=null;
+      location.hash=trackingUrl(result.order_id).slice(1);
+    }
+  });
 }
 async function crm(token) {
   const [contacts, plan]=await Promise.all([api(path('contacts')),api(path('actions?market='+state.market))]);
@@ -239,7 +317,8 @@ async function crm(token) {
   const textLine = (turn) => (turn.role==='sales'?'销售：':'客户：')+turn.text.replaceAll('\n',' ');
   shell('crm',`<div class="grid">${card('高意向客户',high.length? high.map(c=>`<article class="sub"><h3>${esc(c.name)}</h3>
       <p>${pill('销售接手','high')} ${esc(c.handoff)}</p>${facts(c.requirements.fields)}
-      <p class="muted">${esc(c.requirements.evidence)}</p><button class="quiet" data-edit="${c.id}">更新对话</button><button class="quiet" data-extract="${c.id}">AI 复核需求</button></article>`).join(''):empty('暂无明确表达购买意愿的客户。'))}
+      <p class="muted">${esc(c.requirements.evidence)}</p><button class="quiet" data-edit="${c.id}">更新对话</button><button class="quiet" data-extract="${c.id}">AI 复核需求</button>
+      <button class="secondary" data-order-contact="${esc(c.id)}">创建关联出海单</button></article>`).join(''):empty('暂无明确表达购买意愿的客户。'))}
     ${card('兴趣人群运营',`<p class="muted">轻度流失 7 天 · 重度流失 30 天</p>
     ${table(['联系人','阶段','操作'],other.map(c=>`<tr><td>${esc(c.name)}</td><td>${pill(label[c.segment],c.segment)}</td>
       <td><button class="quiet" data-edit="${c.id}">更新对话</button>
@@ -248,10 +327,16 @@ async function crm(token) {
     <label>客户<input name="name" required value="${esc(selected?.name)}"></label>
     <label>销售负责人<input name="sales_owner" required value="${esc(selected?.sales_owner)}"></label>
     <label>最近联系日<input type="date" name="last_contact" required value="${esc(selected?.last_contact?.slice(0,10)||new Date().toISOString().slice(0,10))}"></label>
-    <label>关联现有潜客<select name="lead_id"><option value="">未关联</option>${plan.leads.map(l=>`<option value="${esc(l.id)}" ${l.id===selected?.lead_id?'selected':''}>${esc(l.name)}</option>`).join('')}</select></label>
+    <label>关联现有潜客<select name="lead_id"><option value="">未关联</option>${selected?.lead_id && !plan.leads.some(l=>l.id===selected.lead_id) ?
+        `<option value="${esc(selected.lead_id)}" selected>保留原有潜客关联</option>` : ''}${plan.leads.map(l=>`<option value="${esc(l.id)}" ${l.id===selected?.lead_id?'selected':''}>${esc(l.name)}</option>`).join('')}</select></label>
     <label>公开渠道资料链接<input type="url" name="profile_url" value="${esc(selected?.profile_url)}" placeholder="Instagram 或 LinkedIn"></label></div>
     <label>对话记录<textarea name="messages" required placeholder="每行一轮，例如 客户：我要购买 300 台，交期 2027-03-01">${esc(selected?.messages.map(textLine).join('\n'))}</textarea></label>
     <div><button type="submit">保存并提取需求</button>${selected?button('new-contact','新联系人','quiet'):''}</div></form>`,'full')}</div>`);
+  view.insertAdjacentHTML('beforeend','<div id="operation-result" class="operation-result" hidden></div>');
+  bind('[data-order-contact]','click',node=>{
+    state.orderContact=node.dataset.orderContact;
+    location.hash='action';
+  });
   bind('[data-edit]','click',node=>{state.editContact=node.dataset.edit; return render();});
   bind('#new-contact','click',()=>{state.editContact=null; return render();});
   bind('[data-follow]','click',async node=>{const result=await approved({kind:'followup',target:node.dataset.follow});
@@ -272,32 +357,204 @@ async function crm(token) {
     state.editContact=null;notice('已保存需求卡片');await render();
   });
 }
+const evidenceSteps={compliance:'compliance',sales:'sales',purchase:'supply',delivery:'delivery'};
+const evidenceLabels={compliance:'合规放行',sales:'销售确认',supply:'采购排程',delivery:'交付签收'};
+function orderEvidence(order, assessments){
+  const active=order.nodes.find(n=>['active','blocked','waiting'].includes(n.state));
+  const kind=evidenceSteps[active?.stage];
+  const fields={
+    sales:`<label>销售确认编号<input name="confirmation_ref" required maxlength="150"></label>
+      <label>确认说明<textarea name="notes" required maxlength="4000"></textarea></label>`,
+    compliance:`<label>放行凭证编号<input name="clearance_ref" required maxlength="150"></label>
+      <label>关联 hegui 评估（可选）<select name="assessment_id"><option value="">已人工复核</option>
+        ${assessments.filter(item=>item.market===order.market && item.report.cards?.length).map(item=>
+          `<option value="${esc(item.id)}" data-version="${esc(item.report.version)}">${esc(item.report.product?.product_name || item.id)} · 版本 ${esc(item.report.version)}</option>`).join('')}
+      </select></label><p id="review-version" class="muted" hidden></p>
+      <label>复核说明<textarea name="notes" required maxlength="4000"></textarea></label>`,
+    supply:`<label>排程凭证编号<input name="plan_ref" required maxlength="150"></label>
+      <label>排程来源系统<input name="source_system" required maxlength="150"></label>
+      <label>计划发货日<input type="date" name="expected_ship_on" required></label>`,
+    delivery:`<label>签收凭证编号<input name="delivery_ref" required maxlength="150"></label>
+      <label>签收时间<input type="datetime-local" name="delivered_at" required></label>
+      <label>签收说明<textarea name="notes" required maxlength="4000"></textarea></label>`,
+  };
+  const current=order.evidence[kind];
+  const form=order.mode==='tracked' && kind && active.state!=='waiting' ?
+    `<details ${current?'':'open'} class="sub"><summary>${current?'更新':'归档'}${evidenceLabels[kind]}凭证</summary>
+      <form id="order-evidence" class="form" data-kind="${kind}">
+        <label>经办人<input name="actor" required maxlength="150" value="${esc(active.owner)}"></label>
+        ${fields[kind]}
+        <div class="row"><button type="submit">保存${evidenceLabels[kind]}凭证</button>
+        ${kind==='supply'?button('sync-order-supply','从排程服务读取凭证'):''}</div>
+      </form>
+      ${kind==='supply'?'<p class="muted">若未配置排程服务，可按实际排程单登记凭证。</p>':''}
+    </details>` : '';
+  return `<p><strong>${esc(order.number)}</strong> ${pill(order.status==='delivered'?'已交付':'执行中',order.status==='delivered'?'done':'')}</p>
+    <p class="muted">${esc(state.catalog.markets[order.market]?.name || order.market)} · ${esc(order.sku)} · ${esc(order.quantity)} 件</p>
+    ${order.customer?`<details><summary>查看客户需求快照 · ${esc(order.customer.name)}</summary>
+      <p class="muted">销售负责人 ${esc(order.customer.sales_owner)}</p>${facts(order.customer.requirements.fields)}
+      ${order.customer.messages.map(turn=>`<p>${esc(turn.text)}</p>`).join('')}</details>` : '<p class="muted">这张单未关联客户，按普通流程推进。</p>'}
+    ${order.milestones.length? `<details ${order.status==='delivered'?'open':''}><summary>执行凭证（${order.milestones.length}）</summary>
+      ${order.milestones.map(item=>`<p class="sub"><strong>${esc(evidenceLabels[item.kind])}</strong>
+        ${esc(item.fields.clearance_ref || item.fields.confirmation_ref || item.fields.plan_ref || item.fields.delivery_ref)}
+        <small>版本 ${esc(item.revision)} · ${esc(item.fields.actor)}</small></p>`).join('')}</details>`:''}
+    ${form}
+    ${order.customer ? `<details class="sub"><summary>记录业务反馈</summary>
+      <form id="order-feedback" class="form"><div class="row">
+      <label>反馈类型<select name="kind"><option value="outreach">已触达</option>
+        ${order.experiment?'<option value="price_presented">已实际报价</option>':''}
+        <option value="reply">客户回复</option><option value="qualified_inquiry">有效询价</option>
+        <option value="quote_accepted">接受报价</option>
+        ${order.evidence.sales?'<option value="converted">成交</option>':''}</select></label>
+      <label>经办人<input name="actor" required maxlength="150" value="${esc(order.customer.sales_owner)}"></label></div>
+      <label>业务凭证或客户原话<textarea name="evidence" required maxlength="4000"></textarea></label>
+      <div><button type="submit">保存业务反馈</button></div></form></details>` : ''}`;
+}
+function bindOrderEvidence(order){
+  const resource=path('orders/'+order.id);
+  const evidence=el('order-evidence');
+  const feedbackPath=path('feedback');
+  let assessmentCheck=0;
+  bind('#order-evidence [name=assessment_id]','change',async select=>{
+    const check=++assessmentCheck;
+    const hint=el('review-version');
+    const option=select.selectedOptions[0];
+    hint.hidden=!option.value;
+    if(!option.value) return;
+    hint.textContent='正在读取合规版本…';
+    try {
+      const report=await api(path('compliance/'+encodeURIComponent(option.value)+'/monitoring'));
+      if(check===assessmentCheck && hint.isConnected){
+        option.dataset.version=report.current_version;
+        hint.textContent='当前方案版本 '+report.current_version+'。请核对后归档放行凭证。';
+      }
+    } catch(error) {
+      if(check===assessmentCheck && hint.isConnected) hint.textContent=error.message;
+    }
+  });
+  bind('#order-evidence','submit',async form=>{
+    const kind=form.dataset.kind;
+    const body={...values(form),kind,expected_revision:order.revision,event_id:issueKey(form,'evidence')};
+    if(kind==='compliance'){
+      const selected=form.elements.assessment_id.selectedOptions[0];
+      body.assessment_id=selected.value || null;
+      body.assessment_version=selected.value ? Number(selected.dataset.version) : null;
+    }
+    if(kind==='supply') body.simulated=false;
+    if(kind==='delivery') body.delivered_at=new Date(body.delivered_at).toISOString();
+    try {
+      await api(resource+'/evidence',body);
+    } catch(error) {
+      if(error.status===409) notice(error.message+'。请刷新订单后核对凭证。');
+      else throw error;
+      return;
+    }
+    notice('凭证已归档，可以完成当前节点');
+    await render();
+  });
+  bind('#sync-order-supply','click',async()=>{
+    const actor=evidence.elements.actor;
+    if(!actor.reportValidity()) return;
+    const access=await confirmation({title:'读取排程凭证',description:'从已配置的排程服务读取同一订单的实际排程。',detail:order.number});
+    if(access!=='approve') return;
+    await api(resource+'/supply-sync',{event_id:issueKey(evidence,'supply'),expected_revision:order.revision,
+      actor:actor.value,approved:true});
+    notice('排程凭证已归档');await render();
+  });
+  bind('#order-feedback','submit',async form=>{
+    form.dataset.eventTime ||= new Date().toISOString();
+    await api(feedbackPath,{...values(form),event_id:issueKey(form,'feedback'),
+      market:order.market,order_id:order.id,occurred_at:form.dataset.eventTime});
+    form.reset();delete form.dataset.eventId;delete form.dataset.eventTime;
+    notice('业务反馈已保存');
+  });
+}
+
 async function tracking(token) {
-  const [flow, inbox]=await Promise.all([api(path('workflow')),api(path('notifications'))]);
+  const params=new URLSearchParams(location.hash.split('?')[1]);
+  const id=params.get('order');
+  const [flow, inbox, orders, assessments]=await Promise.all([
+    api(path('workflow')),api(path('notifications')),api(path('orders')),api(path('compliance/history')),
+  ]);
   if(token!==state.token) return;
+  let order=null;
+  let orderError='';
+  if(id){
+    try {order=await api(path('orders/'+encodeURIComponent(id)));}
+    catch(error) {orderError=error.message;}
+  }
+  if(token!==state.token) return;
+  const nodes=order?order.nodes:flow.nodes;
   const labels={pending:'未开始',active:'进行中',done:'已完成',blocked:'卡点',waiting:'外部等待'};
   shell('tracking',`<div class="grid">
+    ${card('出海单',`<div class="row"><label>选择出海单<select id="open-order">
+        <option value="">全部流程</option>${orders.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>
+          ${esc(state.catalog.markets[item.market]?.name || item.market)} · ${esc(item.sku)} × ${esc(item.quantity)} · ${esc(item.number.slice(-8))}
+        </option>`).join('')}</select></label>${id?button('refresh-order','刷新订单'):''}</div>
+      ${order?orderEvidence(order,assessments):empty(orderError || (orders.length?'选择出海单后查看客户快照和执行凭证。':'尚未创建出海单。'))}`,
+      'full')}
     ${card('流程节点', `<form id="project" class="form"><div class="row">
       <label>项目名称<input name="title" required></label>
       <label>卡点倍率<input name="factor" type="number" min="1.1" step=".1" max="10" value="1.5" required></label>
       <label>催办间隔（小时）<input name="cooldown_hours" type="number" min="1" max="720" value="24" required></label>
+      <label>计时方式<select name="clock"><option value="elapsed">自然小时</option><option value="business">工作小时</option></select></label>
+      <label id="workflow-zone" hidden>工作时区<input name="timezone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}"></label>
       <button type="submit">创建流程</button></div>
       <details><summary>配置节点负责人</summary><div class="row">${Object.entries({discovery:'市场调研',compliance:'合规复核',sales:'需求确认',purchase:'采购与排产',delivery:'交付确认'})
         .map(([k,v])=>`<label>${v}<input name="${k}" placeholder="使用默认负责人"></label>`).join('')}</div></details></form>
-      ${table(['项目','动作节点','负责人','基准小时','已耗时','状态'],flow.nodes.map(n=>`<tr><td>${esc(n.title)}</td>
+      <form id="node-wait" class="form sub" hidden><label>外部等待原因<input name="reason" maxlength="150" required></label>
+        <div><button type="submit">确认暂停计时</button> ${button('cancel-wait','取消','quiet')}</div></form>
+      ${table(['项目','动作节点','负责人','基准小时','已耗时','状态'],nodes.map(n=>`<tr><td>${esc(n.title)}</td>
       <td>${esc(n.label)}</td><td>${esc(n.owner)}</td><td>${n.expected_hours}<br><small>${n.baseline_source==='history'?'历史均值':'预设'} · ${n.samples} 样本</small></td>
-      <td>${n.elapsed_hours} 小时</td><td>${pill(labels[n.state],n.state)}
-      ${['active','blocked'].includes(n.state)?`<button data-complete="${n.id}" class="quiet">完成节点</button>`:''}</td></tr>`),'创建项目后开始记录节点时长。')}`,'full')}
+      <td>${n.elapsed_hours} 小时${n.excluded_wait_hours?`<br><small>扣除等待 ${esc(n.excluded_wait_hours)} 小时</small>`:''}</td>
+      <td>${pill(labels[n.state],n.state)}
+      ${n.state==='waiting'?`<p class="muted">${esc(n.wait_reason)}</p><button data-resume="${n.id}" class="quiet">恢复计时</button>`:''}
+      ${['active','blocked'].includes(n.state)?
+        `<button data-wait="${n.id}" class="quiet">暂停计时</button>
+        ${order?.mode==='tracked' && evidenceSteps[n.stage] && !order.evidence[evidenceSteps[n.stage]] ?
+          `<a href="#order-evidence" data-jump-evidence>先归档凭证</a>` :
+          `<button data-complete="${n.id}" class="quiet">完成节点</button>`}`:''}</td></tr>`),'创建项目后开始记录节点时长。')}`,'full')}
     ${card('催办通知',`<label>按负责人筛选<input id="owner-filter" placeholder="输入负责人"></label><div id="inbox-items">
       ${inbox.length?inbox.map(n=>`<article class="sub" data-owner="${esc(n.owner)}"><h3>${esc(n.owner)}</h3><p>${esc(n.message)}</p>
       <small>${new Date(n.created*1000).toLocaleString()}</small>${n.read_at?' · 已读':`<button class="quiet" data-read="${n.id}">标记已读</button>`}</article>`).join(''):empty('当前没有催办通知。')}</div>`)}
     ${card('供应链协同',`<p class="muted">读取 gongyinglian 现有排程与救单计算。</p>${button('supply','查看排程')}
 <div id="supply-result"></div>`)}
   </div>`);
-  bind('#project','submit',async form=>{const {title,factor,cooldown_hours,...owners}=values(form);
-    await api(path('workflow'),{title,factor:Number(factor),cooldown_hours:Number(cooldown_hours),owners:Object.fromEntries(Object.entries(owners).filter(([,v])=>v.trim()))});
-    await render();});
-  bind('[data-complete]','click',async node=>{await api(path('workflow/nodes/'+node.dataset.complete+'/complete'),{});await render();});
+  bind('#open-order','change',node=>{location.hash=trackingUrl(node.value).slice(1);});
+  bind('#refresh-order','click',render);
+  if(order) bindOrderEvidence(order);
+  bind('[data-jump-evidence]','click',(_node,event)=>{
+    event.preventDefault();
+    const evidence=el('order-evidence');
+    evidence?.closest('details')?.setAttribute('open','');
+    evidence?.querySelector('input')?.focus();
+  });
+  bind('#project [name=clock]','change',node=>{el('workflow-zone').hidden=node.value!=='business';});
+  bind('#project','submit',async form=>{
+    const {title,factor,cooldown_hours,clock,timezone,...owners}=values(form);
+    await api(path('workflow'),{title,factor:Number(factor),cooldown_hours:Number(cooldown_hours),clock,timezone,
+      owners:Object.fromEntries(Object.entries(owners).filter(([,v])=>v.trim()))});
+    if(order) location.hash='tracking'; else await render();
+  });
+  bind('[data-wait]','click',node=>{
+    const form=el('node-wait');
+    form.dataset.node=node.dataset.wait;
+    form.hidden=false;
+    form.elements.reason.focus();
+  });
+  bind('#cancel-wait','click',()=>{el('node-wait').hidden=true;el('node-wait').reset();});
+  bind('#node-wait','submit',async form=>{
+    await api(path('workflow/nodes/'+form.dataset.node+'/wait'),{waiting:true,reason:values(form).reason},'PUT');
+    notice('已暂停节点计时');await render();
+  });
+  bind('[data-resume]','click',async node=>{
+    await api(path('workflow/nodes/'+node.dataset.resume+'/wait'),{waiting:false},'PUT');
+    notice('已恢复节点计时');await render();
+  });
+  bind('[data-complete]','click',async node=>{
+    await api(path('workflow/nodes/'+node.dataset.complete+'/complete'),{});
+    notice('节点已完成');await render();
+  });
   bind('[data-read]','click',async node=>{await api(path('notifications/'+node.dataset.read+'/read'),{},'PUT');await render();});
   bind('#owner-filter','input',node=>view.querySelectorAll('[data-owner]').forEach(card=>{card.hidden=!card.dataset.owner.includes(node.value.trim());}));
   bind('#supply','click',async()=>{const result=await api('/api/supply/plan');const out=el('supply-result');
@@ -318,7 +575,7 @@ async function tracking(token) {
 async function render() {
   clearTimeout(pollTimer);
   const token=++state.token;
-  const route=location.hash.slice(1);
+  const route=location.hash.slice(1).split('?')[0];
   const page=Object.hasOwn(pages,route)?route:'market';
   document.querySelectorAll('nav a,.company-link').forEach(a=>a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   try {

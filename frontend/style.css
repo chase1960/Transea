@@ -33,3 +33,8 @@ dialog::backdrop{background:#15203b65}pre{white-space:pre-wrap;overflow-wrap:any
 #notification{position:fixed;bottom:22px;right:22px;z-index:4;max-width:min(520px,calc(100% - 44px));background:#15203b;color:white;padding:13px 18px;border-radius:12px;box-shadow:0 8px 18px #15203b22}
 footer{padding:20px max(5vw,20px);display:flex;justify-content:space-between;color:var(--muted);border-top:1px solid var(--line)}
 @media(max-width:780px){.grid{grid-template-columns:1fr}.top{flex-wrap:wrap;gap:10px}.top nav{order:3;width:100%;gap:3px;justify-content:space-between}.top nav a{padding:5px 8px;font-size:13px}.hero:after{right:-1%;top:18%}}
+
+[hidden]{display:none!important}
+.operation-result{margin-top:16px}
+.operation-result pre{max-height:18vh}
+.card{overflow-wrap:anywhere}
