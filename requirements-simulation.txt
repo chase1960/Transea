@@ -1,2 +1,9 @@
 -r requirements-platform.txt
 -r requirements.txt
+# Use the scientific and provider versions established by BHsim2real.
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.15.3
+llama-index-core==0.14.25
+llama-index-readers-web==0.7.0
+openai==3.73.0

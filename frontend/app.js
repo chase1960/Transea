@@ -129,7 +129,7 @@ async function market(token) {
   if (jobs.some(j=>j.status==='running')) pollTimer=setTimeout(()=>{ if(token===state.token) render(); },4500);
   const statuses={running:'模拟运行中',complete:'模拟已完成',partial_failure:'模拟有部分结果',failed:'模拟失败，请检查本地日志',interrupted:'模拟中断'};
   const simulated = profiles.length ? profiles.map(person=>`<article class="sub"><h3>${esc(person.name)} <small>${esc(person.segment)}</small></h3>
-    ${facts(person.facts)}${person.features.map(feature=>pill(feature.feature)).join(' ')}</article>`).join('') :
+    ${person.features.map(feature=>pill(feature.feature)).join(' ')}<details><summary>查看对话提取的特征</summary>${facts(person.facts)}</details></article>`).join('') :
     empty('当前企业与目标市场尚无消费者预演。');
   const profileCard = card('当地消费者画像', `<p class="muted">TinyTroupe 合成样本 · 真人反馈 0${sample?.source==='archive'?' · 已存档访谈':''}</p>${simulated}`);
   const pricing = card('价格组合方案', `<form class="form" id="simulation"><div class="row">
@@ -326,7 +326,11 @@ async function render() {
     if (!company()) state.company=state.catalog.companies[0].id;
     await {market,action,crm,tracking,company:info}[page](token);
   } catch(error) {
-    if(token===state.token){shell(page,card('页面暂时无法加载',empty(error.message)+button('retry','重试')));bind('#retry','click',render);}
+    if(token===state.token){
+      const failure=card('页面暂时无法加载',empty(error.message)+button('retry','重试'));
+      if(state.catalog) shell(page,failure); else view.innerHTML=failure;
+      bind('#retry','click',render);
+    }
   }
 }
 window.addEventListener('hashchange',render);

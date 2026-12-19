@@ -12,7 +12,7 @@ main{max-width:1380px;margin:auto;padding:32px clamp(18px,4vw,60px) 48px;min-hei
 .hero:after{content:"";position:absolute;width:min(45vw,570px);height:min(45vw,570px);right:3%;top:-37%;z-index:-1;border:1px solid #ffffff60;border-radius:31%;transform:rotate(-24deg);box-shadow:0 0 0 38px #ffffff16,0 0 0 76px #ffffff10,0 0 0 114px #ffffff0d}
 .hero p{color:#edf1ff;max-width:650px;margin:12px 0 0}.hero h1{font-weight:760;font-size:clamp(36px,6vw,73px);line-height:1.12;letter-spacing:-.055em;margin:14px 0 0}.hero .context{font-size:14px;color:#dce5ff}
 .toolbar{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin:24px 0 18px}.toolbar .row{gap:9px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px}.stack{display:grid;gap:17px}.full{grid-column:1/-1}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px;align-items:start}.stack{display:grid;gap:17px}.full{grid-column:1/-1}
 .card{background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:clamp(18px,2.4vw,30px);min-width:0}
 h2{font-size:23px;letter-spacing:-.035em;line-height:1.25;margin:0 0 12px}h3{font-size:17px;margin:0 0 8px}p{margin:0 0 13px}.muted,small{color:var(--muted)}.sub{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.sub:first-child{margin-top:0}
 button,input,select,textarea{font:inherit}

@@ -19,6 +19,10 @@ def request(method, url, *, timeout=25, **kwargs):
             response = client.request(method, url, **kwargs)
             response.raise_for_status()
             return response.json()
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            raise HTTPException(409, "上游数据已更新，请重新读取结果") from None
+        raise HTTPException(502, "上游服务未成功处理请求") from None
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, "上游服务请求失败，请检查服务状态与凭据") from None
 

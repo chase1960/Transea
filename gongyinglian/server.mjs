@@ -243,10 +243,19 @@ const server=http.createServer(async(req,res)=>{
     }
     if(url.pathname==='/api/evaluate')return send(await evaluate(input));
     if(url.pathname==='/api/decisions'){
+      const existing = state.decisions.find(item => item.snapshotId === input.snapshotId && item.scenario?.id === input.scenarioId);
+      if (existing) return send(existing);
       const snap=snapshots.get(input.snapshotId);if(!snap||snap.revision!==state.revision)return send({error:'数据已变化，请重新评估'},409);
       if(snap.nativeDataSignature&&signature(await readNativeData())!==snap.nativeDataSignature)return send({error:'frePPLe 台账已变化，请重新评估'},409);
       const scenario=snap.scenarios.find(s=>s.id===input.scenarioId);if(!scenario||scenario.status!=='可行')return send({error:'该方案尚不可确认'},422);
-      const decision={id:randomUUID(),confirmedAt:new Date().toISOString(),revision:snap.revision,scenario,actions:[{role:'采购',action:scenario.qty?`采购${scenario.qty}块替代木板，核对原单调整及到货日期`:'跟进原采购到货'},{role:'生产',action:'确认加工、组装和包装资源窗口'},{role:'外贸',action:'核实交接日期后更新客户沟通计划'}]};state.decisions.push(decision);save();return send(decision);
+      const decision={id:randomUUID(),snapshotId:input.snapshotId,confirmedAt:new Date().toISOString(),revision:snap.revision,scenario,actions:[{role:'采购',action:scenario.qty?`采购${scenario.qty}块替代木板，核对原单调整及到货日期`:'跟进原采购到货'},{role:'生产',action:'确认加工、组装和包装资源窗口'},{role:'外贸',action:'核实交接日期后更新客户沟通计划'}]};
+      const previous = state.decisions.find(item => item.snapshotId === input.snapshotId && item.scenario?.id === input.scenarioId);
+      if (previous) return send(previous);
+      if (state.revision !== snap.revision) return send({error:'数据已变化，请重新评估'},409);
+      const next = {...state, decisions:[...state.decisions, decision]};
+      save(next);
+      state = next;
+      return send(decision);
     }
     return send({error:'接口不存在'},404);
   }catch(error){send({error:error.message},error.status||422);}

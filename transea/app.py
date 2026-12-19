@@ -305,8 +305,11 @@ def add_signal(company: Company, signal: SignalInput):
 @app.get("/api/{company}/actions")
 def plans(company: Company, market: Market = "US"):
     with db() as conn:
-        leads = [r for r in listing(conn, company, "lead", 500) if r["market"] == market]
-    return {"leads": sorted(leads, key=lambda r: (-r["found"], -r["score"]))[:5],
+        search = next((run for run in listing(conn, company, "lead_search", 100) if run["market"] == market), None)
+        leads = [get(conn, key, company, "lead") for key in search["ids"]] if search else []
+        leads = [lead for lead in leads if lead]
+    search_runs = sorted(leads, key=lambda row: (-row["score"], row["source"]))
+    return {"leads": search_runs[:5],
             "campaigns": CAMPAIGNS if company == "hearth" else {},
             "greeting": "Hi, I work with Horizon industrial cleaning equipment. Are you evaluating floor-sweeping options for your facility?"}
 
@@ -326,6 +329,7 @@ def search_leads(company: Company, spec: MarketInput):
                 update(conn, key, item)
             else:
                 save(conn, key, company, "lead", item, now)
+        save(conn, uuid4().hex, company, "lead_search", {"market":spec.market,"ids":[row["id"] for row in rows]}, now)
     return rows
 
 
