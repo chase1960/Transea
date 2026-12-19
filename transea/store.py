@@ -13,6 +13,11 @@ CREATE TABLE IF NOT EXISTS records (
     payload TEXT NOT NULL, created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS record_listing ON records(company, kind, created);
+CREATE TABLE IF NOT EXISTS request_keys (
+    company TEXT NOT NULL, scope TEXT NOT NULL, request_key TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, resource TEXT NOT NULL REFERENCES records(id),
+    PRIMARY KEY(company, scope, request_key)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS nodes (
     id TEXT PRIMARY KEY, company TEXT NOT NULL, project TEXT NOT NULL, stage TEXT NOT NULL,
     owner TEXT NOT NULL, started REAL, finished REAL, fallback REAL NOT NULL,

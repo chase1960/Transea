@@ -125,32 +125,46 @@ def desktop_paths(browser, base):
     page = browser.new_page(viewport={"width": 1440, "height": 1024}, accept_downloads=True)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    requests = 0
-
-    def simulated_progress(route):
-        nonlocal requests
-        requests += 1
-        status = "running" if requests == 1 else "complete"
-        route.fulfill(json=[{"id":"offline-ui-check","status":status}])
-
-    page.route("**/api/hearth/research/jobs", simulated_progress)
+    page.route("**/api/hearth/research/jobs?*", lambda route: route.fulfill(
+        json=[{"id":"offline-ui-check","status":"running"}]))
+    page.route("**/api/hearth/research/jobs/offline-ui-check/status", lambda route: route.fulfill(
+        json={"id":"offline-ui-check","status":"complete"}))
     page.goto(base + "/#market")
     expect(page.get_by_role("heading", name="当地消费者画像")).to_be_visible()
     expect(page.get_by_role("heading", name="Alex")).to_be_visible()
     page.get_by_label("信号摘要").fill("输入过程中预演完成")
     expect(page.get_by_role("button", name="查看最新预演结果")).to_be_visible(timeout=10000)
     expect(page.get_by_label("信号摘要")).to_have_value("输入过程中预演完成")
-    page.unroute("**/api/hearth/research/jobs")
+    page.unroute("**/api/hearth/research/jobs?*")
+    page.unroute("**/api/hearth/research/jobs/offline-ui-check/status")
     page.get_by_role("link", name="行动方案").click()
     page.get_by_role("button", name="多人使用").click()
     expect(page.get_by_text("A little more room for dinner.")).to_be_visible()
     page.get_by_role("button", name="生成宣传图").click()
     page.get_by_role("dialog").get_by_role("button", name="不了").click()
     expect(page.get_by_role("dialog")).not_to_be_visible()
+    def lose_confirmation_reply(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        response = route.fetch()
+        assert response.status == 202
+        route.abort()
+
+    page.route("**/api/hearth/approvals/*", lose_confirmation_reply)
     page.get_by_role("button", name="生成宣传图").click()
+    page.get_by_role("button", name="好的，请帮我生成图片").click()
+    expect(page.get_by_role("status")).to_contain_text("操作回执暂未收到")
+    page.unroute("**/api/hearth/approvals/*")
     with page.expect_download() as download:
-        page.get_by_role("button", name="好的，请帮我生成图片").click()
+        page.get_by_role("button", name="生成宣传图").click()
     assert download.value.suggested_filename.endswith(".png")
+    history = page.request.get(base+"/api/hearth/approvals").json()
+    assert sum(item["kind"]=="image" for item in history) == 1
+    page.reload()
+    page.get_by_text("最近操作",exact=True).click()
+    page.get_by_role("button",name="查看状态",exact=True).first.click()
+    expect(page.get_by_role("link",name="下载素材")).to_be_visible()
 
     page.get_by_role("link", name="企业信息").click()
     page.get_by_role("button", name="切换到此企业").click()

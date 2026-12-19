@@ -12,14 +12,14 @@ import os
 import re
 import time
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
 
 from engineering.domain import ROOT, Scenario, evaluate
-from . import connectors, crm, feedback, jobs, orders, research, workflow
+from . import connectors, crm, feedback, idempotency, jobs, orders, readiness, research, workflow
 from .api_contract import Company, Input, Long, Market, Short
 from .order_api import router as order_router
 from .catalog import CAMPAIGNS, COMPANIES, MARKETS
@@ -162,6 +162,7 @@ def timer(stop):
 async def lifespan(app):
     initialize()
     orders.migrate_legacy()
+    jobs.recover_media()
     stop = Event()
     hegui_stop = Event()
     collector = None
@@ -173,7 +174,7 @@ async def lifespan(app):
     worker.start()
     runners = []
     if os.getenv("TRANSEA_EMBEDDED_WORKERS", "1") == "1":
-        for kind in ("simulation", "message"):
+        for kind in ("simulation", "message", "media"):
             runner = Thread(target=jobs.run_loop, args=(stop, kind), name=f"jobs-{kind}", daemon=True)
             runner.start()
             runners.append(runner)
@@ -206,6 +207,11 @@ def health():
             "message_gateway": bool(os.getenv("TRANSEA_MESSAGE_WEBHOOK"))}
 
 
+@app.get("/api/{company}/readiness")
+def deliverability(company: Company):
+    return readiness.snapshot(company)
+
+
 @app.get("/api/companies")
 def companies():
     return {"companies": list(COMPANIES.values()), "markets": MARKETS}
@@ -217,34 +223,67 @@ def archives(company: Company):
 
 
 @app.post("/api/{company}/research/jobs", status_code=202)
-def start_simulation(company: Company, spec: SimInput):
+def start_simulation(company: Company, spec: SimInput, request_key: idempotency.RequestKey = None):
     now = time.time()
     entry = {"id": uuid4().hex, "status": "running", "queue_state": "queued", "started": now, "market": spec.market}
     payload = {"company": company, "market": spec.market,
                "offers": [{"id": f"offer_{i + 1}", "price": price} for i, price in enumerate(spec.prices)]}
     with db(write=True) as conn:
+        previous = idempotency.replay(conn, company, "simulation", request_key, spec)
+        if previous is not None:
+            return previous
         running = conn.execute("""SELECT 1 FROM jobs WHERE company=? AND kind='simulation'
                                   AND state IN ('queued','working')""", (company,)).fetchone()
         if running:
             raise HTTPException(409, "该企业已有进行中的市场预演")
         save(conn, entry["id"], company, "simulation", entry, now)
         jobs.enqueue(conn, entry["id"], company, "simulation", payload, now)
+        idempotency.remember(conn, company, "simulation", request_key, spec, entry["id"])
     return entry
 
 
 @app.get("/api/{company}/research/jobs")
-def simulations(company: Company):
-    now = time.time()
+def simulations(company: Company, market: Market | None = None, compact: bool = False):
     with db() as conn:
-        records = listing(conn, company, "simulation", 20)
+        if market is None:
+            records = listing(conn, company, "simulation", 20)
+        else:
+            rows = conn.execute("""SELECT payload FROM records WHERE company=? AND kind='simulation'
+                                   AND COALESCE(json_extract(payload,'$.market'),json_extract(payload,'$.result.market'))=?
+                                   ORDER BY created DESC LIMIT 20""", (company, market))
+            records = [json.loads(row["payload"]) for row in rows]
         active = {row["id"]: row["state"] for row in conn.execute(
             "SELECT id,state FROM jobs WHERE company=? AND kind='simulation' AND state<>'done'", (company,))}
+    now = time.time()
     for record in records:
         if record["id"] in active:
             record["queue_state"] = active[record["id"]]
         elif record["status"] == "running" and now - record["started"] >= 510:
             record["status"] = "interrupted"
+        if compact and record.get("result"):
+            data = record["result"]
+            record["result"] = {key: data[key] for key in (
+                "source", "sku", "market", "model", "profiles", "offers", "sample", "price_recommendation"
+            ) if key in data}
     return records
+
+
+@app.get("/api/{company}/research/jobs/{job_id}/status")
+def simulation_status(company: Company, job_id: str):
+    with db() as conn:
+        row = conn.execute("""SELECT r.id, j.state AS queue_state,
+                                     json_extract(r.payload,'$.status') AS status,
+                                     json_extract(r.payload,'$.started') AS started,
+                                     json_extract(r.payload,'$.detail') AS detail
+                              FROM records r LEFT JOIN jobs j ON j.id=r.id
+                              WHERE r.id=? AND r.company=? AND r.kind='simulation'""",
+                           (job_id, company)).fetchone()
+    if row is None:
+        raise HTTPException(404, "预演任务不存在")
+    status = dict(row)
+    if status["status"] == "running" and status["queue_state"] is None and time.time()-status["started"] >= 510:
+        status["status"] = "interrupted"
+    return status
 
 
 @app.get("/api/{company}/compliance")
@@ -370,8 +409,8 @@ def enhance_contact(company: Company, contact_id: str, approval: Approved):
 
 
 @app.post("/api/{company}/contacts", status_code=201)
-def add_contact(company: Company, contact: ContactInput):
-    result = crm.save_contact(company, contact)
+def add_contact(company: Company, contact: ContactInput, request_key: idempotency.RequestKey = None):
+    result = crm.save_contact(company, contact, request_key=request_key)
     if result is None:
         raise HTTPException(404, "潜客不存在")
     return result
@@ -398,9 +437,12 @@ def order_draft(company, sentence):
 
 
 @app.post("/api/{company}/approvals", status_code=201)
-def preview(company: Company, spec: ApprovalInput):
+def preview(company: Company, spec: ApprovalInput, request_key: idempotency.RequestKey = None):
     item = {"id": uuid4().hex, "kind": spec.kind, "status": "pending", "created": time.time()}
     with db(write=True) as conn:
+        previous = idempotency.replay(conn, company, "approval", request_key, spec)
+        if previous is not None:
+            return previous
         if spec.kind in {"image", "video"}:
             if company != "hearth" or not spec.scene:
                 raise HTTPException(422, "请选择 C 端营销场景")
@@ -437,7 +479,22 @@ def preview(company: Company, spec: ApprovalInput):
                         text=("Would a concise product specification help with your evaluation?"
                               if contact["segment"] == "light" else
                               "Are you still exploring this product category? If your priorities changed, we'd be glad to hear what matters now."))
-        return save(conn, item["id"], company, "approval", item, time.time())
+        save(conn, item["id"], company, "approval", item, time.time())
+        idempotency.remember(conn, company, "approval", request_key, spec, item["id"])
+        return item
+
+
+@app.get("/api/{company}/approvals")
+def recent_approvals(company: Company):
+    with db() as conn:
+        rows = conn.execute("""SELECT id, json_extract(payload,'$.kind') AS kind,
+                                     json_extract(payload,'$.status') AS status,
+                                     json_extract(payload,'$.approved_at') AS approved_at
+                              FROM records WHERE company=? AND kind='approval'
+                                AND json_extract(payload,'$.kind') IN ('image','video','greet','followup')
+                                AND json_extract(payload,'$.approved_at') IS NOT NULL
+                              ORDER BY created DESC LIMIT 10""", (company,))
+        return [dict(row) for row in rows]
 
 
 @app.get("/api/{company}/approvals/{action_id}")
@@ -475,11 +532,15 @@ def check_dispatch(conn, company, item):
 
 
 @app.post("/api/{company}/approvals/{action_id}")
-def decide(company: Company, action_id: str, decision: DecisionInput):
+def decide(company: Company, action_id: str, decision: DecisionInput, response: Response,
+           prefer: Annotated[str | None, Header()] = None):
+    asynchronous = any(setting.strip().lower() == "respond-async" for setting in (prefer or "").split(","))
     now = time.time()
     with db(write=True) as conn:
         item = require_approval(conn, company, action_id)
         if item["status"] != "pending":
+            if asynchronous and item["status"] == "processing":
+                response.status_code = 202
             return item
         if decision.decision == "decline":
             item.update(status="declined")
@@ -496,29 +557,22 @@ def decide(company: Company, action_id: str, decision: DecisionInput):
         is_message = item["kind"] in {"greet", "followup"}
         if is_message:
             check_dispatch(conn, company, item)
-            jobs.enqueue(conn, action_id, company, "message", item, now)
+        jobs.enqueue(conn, action_id, company, "message" if is_message else "media", item, now)
         item.update(status="processing", approved_at=now)
         update(conn, action_id, item)
-    if is_message:
-        if os.getenv("TRANSEA_EMBEDDED_WORKERS", "1") == "1" and not jobs.run_one(action_id):
-            # The embedded worker may have just claimed it. Keep fast replies compatible with the UI.
+    if asynchronous:
+        response.status_code = 202
+        response.headers["Preference-Applied"] = "respond-async"
+        return item
+    if not is_message or os.getenv("TRANSEA_EMBEDDED_WORKERS", "1") == "1":
+        if not jobs.run_one(action_id):
+            # Preserve the response contract for existing synchronous clients of fast jobs.
             for _ in range(8):
                 item = approval_status(company, action_id)
                 if item["status"] != "processing":
                     return item
                 time.sleep(0.125)
-        return approval_status(company, action_id)
-    try:
-        result = connectors.media(item, var_path() / "media" / action_id)
-    except HTTPException as exc:
-        result = {"status": "failed", "detail": exc.detail}
-    except Exception:
-        log.exception("Approved media action failed")
-        result = {"status": "failed", "detail": "素材生成失败，请查看本地服务日志"}
-    with db(write=True) as conn:
-        item.update(result)
-        update(conn, action_id, item)
-    return item
+    return approval_status(company, action_id)
 
 
 @app.post("/api/{company}/approvals/{action_id}/reconcile", status_code=202)
@@ -549,10 +603,11 @@ def download(company: Company, action_id: str):
         action = get(conn, action_id, company, "approval")
     if not action or action["status"] != "generated":
         raise HTTPException(404, "素材不存在")
-    file = var_path() / "media" / action_id / action["filename"]
-    if not file.is_file():
+    folder = (var_path() / "media" / action_id).resolve()
+    file = (folder / action.get("artifact", action["filename"])).resolve()
+    if not file.is_relative_to(folder) or not file.is_file():
         raise HTTPException(404, "素材文件不存在")
-    return FileResponse(file, filename=file.name)
+    return FileResponse(file, filename=action["filename"])
 
 
 @app.get("/api/{company}/workflow")

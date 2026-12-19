@@ -21,49 +21,112 @@ const safeLink = (url) => {
 const company = () => state.catalog.companies.find(c => c.id === state.company);
 let noticeTimer;
 let pollTimer;
+let pageReads;
+const pendingKeys = new Map();
 const trackingUrl = (id) => id ? '#tracking?order='+encodeURIComponent(id) : '#tracking';
 function notice(message) {
   const box = el('notification');
   box.textContent = message; box.hidden = false;
   clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { box.hidden = true; }, 6000);
 }
-async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
-  const res = await fetch(path, {method, ...(body === undefined ? {} : {
-    headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
-  })});
-  const data = await res.json();
-  if (!res.ok) {
-    const msg = Array.isArray(data.detail) ? data.detail.map(item => item.msg).join('、') : data.detail;
-    const error=new Error(msg || '请求失败');
+async function api(path, body, method = body === undefined ? 'GET' : 'POST', headers = {}) {
+  let res;
+  try {
+    res=await fetch(path,{method,...(method==='GET' ? {signal:pageReads?.signal} : {}),
+      headers:body===undefined ? headers : {'Content-Type':'application/json',...headers},
+      ...(body===undefined ? {} : {body:JSON.stringify(body)}),
+    });
+  } catch(error) {
+    if(error.name==='AbortError') throw error;
+    throw new Error(method==='GET'?'网络连接中断，请重试。':'操作回执暂未收到，请核对状态后重试。');
+  }
+  const data = await res.json().catch(()=>null);
+  if (!res.ok || data===null) {
+    const msg = Array.isArray(data?.detail) ? data.detail.map(item => item.msg).join('、') : data?.detail;
+    const error=new Error(msg || (res.ok?'服务返回了无法识别的内容':`请求失败（HTTP ${res.status}）`));
     error.status=res.status;
     throw error;
   }
   return data;
+}
+async function requestKey(endpoint, payload) {
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload)));
+  const key='transea.pending:'+endpoint+':'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  let id=pendingKeys.get(key);
+  try {id=sessionStorage.getItem(key) || id;} catch {}
+  if(!id){
+    id=crypto.randomUUID();
+    pendingKeys.set(key,id);
+    try {sessionStorage.setItem(key,id);} catch {}
+  }
+  return {id, discard(){
+    pendingKeys.delete(key);
+    try {sessionStorage.removeItem(key);} catch {}
+  }};
+}
+async function submitOnce(endpoint,payload){
+  const key=await requestKey(endpoint,payload);
+  const result=await api(endpoint,payload,'POST',{'Idempotency-Key':key.id});
+  key.discard();
+  return result;
 }
 const path = (suffix) => `/api/${state.company}/${suffix}`;
 function issueKey(form, prefix) {
   form.dataset.eventId ||= prefix+'-'+crypto.randomUUID();
   return form.dataset.eventId;
 }
-function operationResult(root, result) {
-  const host = el('operation-result');
-  if (!host) return;
+function downloadMedia(root,result){
+  const a=document.createElement('a');
+  a.href=root+'/'+result.id+'/media';a.download=result.filename;a.click();
+}
+const approvalLabels={image:'宣传图',video:'短视频',greet:'潜客触达',followup:'客户跟进'};
+const operationLabels={manual:'请在渠道会话中发送已确认话术',processing:'已提交，等待处理',
+  needs_review:'渠道结果待核对',sent:'发送成功',failed:'执行失败',generated:'素材已生成'};
+function operationResult(root,result,autoDownload=false,remaining=20){
+  const host=el('operation-result');
+  if(!host) return;
   host.hidden=false;
-  const states = {manual:'请在渠道会话中发送已确认话术', processing:'已提交，等待渠道回执',
-    needs_review:'渠道结果待核对', sent:'发送成功', failed:'发送失败'};
-  host.innerHTML = card('触达状态', `<p>${esc(states[result.status] || result.status)}</p>
+  host.dataset.action=result.id;
+  if(result.status==='generated' && autoDownload) downloadMedia(root,result);
+  host.innerHTML=card(approvalLabels[result.kind] || '操作状态', `<p>${esc(operationLabels[result.status] || result.status)}</p>
     ${result.detail? `<p class="muted">${esc(result.detail)}</p>` : ''}
     ${result.status==='manual'? `<pre>${esc(result.text)}</pre><a class="button" href="${safeLink(result.recipient)}" target="_blank" rel="noopener noreferrer">打开渠道会话 ↗</a>` : ''}
-    ${result.status==='processing'? '<button type="button" id="refresh-operation" class="secondary">刷新发送状态</button>' : ''}`);
+    ${result.status==='generated'? `<a class="button" href="${root}/${encodeURIComponent(result.id)}/media" download>下载素材</a>` : ''}
+    ${result.status==='processing'? '<button type="button" id="refresh-operation" class="secondary">刷新处理状态</button>' : ''}`);
+  if(result.status!=='processing') return;
   const statusButton=el('refresh-operation');
-  if(statusButton) statusButton.onclick=async()=>{
+  const current=()=>host.isConnected && statusButton.isConnected && host.dataset.action===result.id;
+  let timer;
+  async function check(){
+    clearTimeout(timer);
+    if(!current() || statusButton.disabled) return;
     try {
       statusButton.disabled=true;
       const latest=await api(root+'/'+result.id);
-      if(host.isConnected) operationResult(root,latest);
-    } catch(error) {notice(error.message);}
-    finally {statusButton.disabled=false;}
-  };
+      if(current()) operationResult(root,latest,autoDownload,remaining-1);
+    } catch(error){
+      if(current()) notice(error.message);
+    } finally {statusButton.disabled=false;}
+  }
+  statusButton.onclick=check;
+  if(remaining>0) timer=setTimeout(check,remaining>=16?650:2500);
+}
+function recentOperations(){
+  view.insertAdjacentHTML('beforeend',`<details id="recent-operations" class="card operation-result">
+    <summary>最近操作</summary><div id="recent-operations-list"></div></details>
+    <div id="operation-result" class="operation-result" hidden></div>`);
+  const holder=el('recent-operations-list');
+  const root=path('approvals');
+  bind('#recent-operations','toggle',async details=>{
+    if(!details.open) return;
+    const items=await api(root);
+    if(!holder.isConnected) return;
+    holder.innerHTML=items.length?items.map(item=>`<div class="sub row"><strong>${esc(approvalLabels[item.kind])}</strong>
+      ${pill(operationLabels[item.status] || item.status)}<button type="button" class="quiet" data-recent="${esc(item.id)}">查看状态</button></div>`).join(''):
+      empty('暂无已确认的素材或触达操作。');
+    bind('[data-recent]','click',async node=>{const result=await api(root+'/'+node.dataset.recent);
+      if(node.isConnected) operationResult(root,result);});
+  });
 }
 const card = (title, content, extra='') => `<section class="card ${extra}"><h2>${esc(title)}</h2>${content}</section>`;
 const empty = (text) => `<p class="muted">${esc(text)}</p>`;
@@ -78,12 +141,13 @@ function bind(selector, type, fn) {
     if (event.type === 'submit') event.preventDefault();
     const actor = node.tagName === 'FORM' ? node.querySelector('button[type=submit]') : node;
     if (actor instanceof HTMLButtonElement) actor.disabled = true;
-    try { await fn(node, event); } catch (error) { notice(error.message); }
+    try { await fn(node, event); } catch (error) { if(error.name!=='AbortError' && node.isConnected) notice(error.message); }
     finally { if (actor instanceof HTMLButtonElement) actor.disabled = false; }
   }));
 }
 function confirmation({ title, description, detail, approve='确认执行', decline='不了' }) {
   const dialog = el('approval');
+  if(dialog.open) throw new Error('请先处理当前确认框');
   el('approval-title').textContent = title;
   el('approval-copy').textContent = description;
   el('approval-detail').textContent = detail;
@@ -110,7 +174,9 @@ async function approved(spec) {
   const targetCompany = state.company;
   const pageToken = state.token;
   const root = `/api/${targetCompany}/approvals`;
-  const pending = await api(root, spec);
+  const key=await requestKey(root,spec);
+  const pending=await api(root,spec,'POST',{'Idempotency-Key':key.id});
+  if(pageToken!==state.token) return pending;
   const text = pending.campaign ? pending.campaign.headline + '\n' + pending.campaign.body :
     pending.order ? [
       `${state.catalog.markets[pending.order.market].name} / ${pending.order.sku} / ${pending.order.quantity} 件`,
@@ -118,27 +184,53 @@ async function approved(spec) {
       pending.order.experiment ? `报价组合 ${pending.order.experiment.price} ${pending.order.experiment.currency}` : '',
     ].filter(Boolean).join('\n') :
     `${pending.recipient}\n\n${pending.text}`;
-  const decision = await confirmation({ title:'确认执行', description:'核对目标和内容后继续。', detail:text,
-    approve:{image:'好的，请帮我生成图片',video:'好的，请帮我生成短视频',greet:'好的，请帮我发送',
-      followup:'确认发送',order:'确认创建出海单'}[spec.kind] });
-  const result = await api(root+'/'+pending.id,{decision});
-  if (result.status === 'generated') {
-    const a = document.createElement('a'); a.href = root+'/'+result.id+'/media'; a.download = result.filename; a.click();
+  let result=pending;
+  if(pending.status==='pending'){
+    if(Date.now()/1000-pending.created>1800){
+      key.discard();
+      throw new Error('授权预览已过期，请再次预览');
+    }
+    const decision = await confirmation({ title:'确认执行', description:'核对目标和内容后继续。', detail:text,
+      approve:{image:'好的，请帮我生成图片',video:'好的，请帮我生成短视频',greet:'好的，请帮我发送',
+        followup:'确认发送',order:'确认创建出海单'}[spec.kind] });
+    if(pageToken!==state.token) return pending;
+    try {
+      result=await api(root+'/'+pending.id,{decision},'POST',{'Prefer':'respond-async'});
+    } catch(error){
+      // A definite rejection requires a fresh snapshot. An unknown result must reuse the current key.
+      if([400,404,409,422].includes(error.status)) key.discard();
+      throw error;
+    }
   }
-  if (['greet','followup'].includes(spec.kind) && result.status !== 'declined') {
-    if(pageToken===state.token) operationResult(root,result);
-  } else if (result.status === 'failed') {
+  key.discard();
+  if(pageToken===state.token && spec.kind!=='order' && result.status!=='declined'){
+    operationResult(root,result,spec.kind==='image' || spec.kind==='video');
+  } else if(result.status==='failed'){
     throw new Error(result.detail || '执行失败');
   }
   notice(({declined:'已取消', generated:'素材已生成', created:'出海单已创建', sent:'发送成功',
     manual:'请点击打开渠道会话', processing:'已提交，等待渠道回执', needs_review:'渠道结果待核对', failed:'发送失败'})[result.status] || '已记录授权');
   return result;
 }
-function info() {
+async function info(token) {
+  let availability;
+  try {availability=await api(path('readiness'));}
+  catch(error) {if(error.name==='AbortError') return;}
+  if(token!==state.token) return;
+  const labels={simulation:'TinyTroupe 模拟',crm_model:'AI 需求复核',compliance_model:'联网合规',
+    lead_search:'潜客在线检索',message_gateway:'直发网关',message_lookup:'回执查询',
+    real_supply:'实际排程',image:'宣传图',video:'短视频'};
   shell('company', `<div class="grid">${state.catalog.companies.map(item=>card(item.name,
     `<p>${pill(item.type+' 端')}${pill(item.sku)}</p><h3>${esc(item.product)}</h3>
     <p class="muted">${esc(item.description)}</p><ul>${item.facts.map(fact=>`<li>${esc(fact)}</li>`).join('')}</ul>
-    <button data-company="${item.id}" class="${state.company===item.id?'secondary':''}">${state.company===item.id?'当前企业':'切换到此企业'}</button>`)).join('')}</div>`);
+    <button data-company="${item.id}" class="${state.company===item.id?'secondary':''}">${state.company===item.id?'当前企业':'切换到此企业'}</button>`)).join('')}
+    ${card('交付就绪检查',availability?`<p class="muted">配置检查 · 服务能否连通以实际执行结果为准。</p>
+      <dl>${Object.entries(labels).map(([key,label])=>`<dt>${label}</dt><dd>${pill(availability.services[key]?'已配置':'待配置',availability.services[key]?'done':'')}</dd>`).join('')}</dl>
+      ${Object.values(availability.queue).some(job=>job.queued || job.working)?
+        `<p class="muted">${Object.values(availability.queue).reduce((total,job)=>total+job.queued,0)} 个排队 ·
+          ${Object.values(availability.queue).reduce((total,job)=>total+job.working,0)} 个处理中</p>`:''}
+      <p class="muted">无直发网关时可进入渠道会话。无实际排程服务时可登记排程凭证。</p>`:
+      empty('暂时无法读取配置检查。'),'full')}</div>`);
   bind('[data-company]','click',node=>{
     state.company=node.dataset.company;
     state.editContact=null;
@@ -154,15 +246,21 @@ function facts(values) {
 async function market(token) {
   const m = state.market;
   const [archived, jobs, risk, signals, assessments] = await Promise.all([
-    api(path('research/archive')), api(path('research/jobs')), api(path('compliance?market='+m)),
+    api(path('research/archive')), api(path('research/jobs?market='+m+'&compact=true')), api(path('compliance?market='+m)),
     api(path('signals?market='+m)), api(path('compliance/history')),
   ]);
   if (token !== state.token) return;
-  const latest = jobs.find(j=>j.result?.market===m && j.result.profiles.length)?.result;
-  const sample = latest || (archived.metadata?.market===m ? archived : null);
+  const latest = jobs.find(j=>j.result?.market===m && (j.result.profiles?.length || j.result.offers?.length))?.result;
+  const sample = latest?.profiles?.length ? latest : (archived.metadata?.market===m ? archived : null);
   const profiles = sample?.profiles || [];
   const offers = latest?.offers || [];
   const status = jobs[0]?.status;
+  const recommendation=latest?.price_recommendation;
+  const recommendationNotes={incomplete_evidence:'报价回答有缺失，请补齐预演后再比较。',
+    no_positive_purchase_candidate:'当前样本未出现明确的候选报价。',tied_evidence:'最高报价组合的反馈持平，需用真人报价继续验证。'};
+  const recommendationText=recommendation?.status==='candidate'?
+    '真人验证候选 '+recommendation.price+' '+recommendation.currency:
+    recommendationNotes[recommendation?.reason];
   const statuses={running:'模拟运行中',complete:'模拟已完成',partial_failure:'模拟有部分结果',failed:'模拟失败，请检查本地日志',interrupted:'模拟中断'};
   const simulated = profiles.length ? profiles.map(person=>`<article class="sub"><h3>${esc(person.name)} <small>${esc(person.segment)}</small></h3>
     ${person.features.map(feature=>pill(feature.feature)).join(' ')}<details><summary>查看对话提取的特征</summary>${facts(person.facts)}</details></article>`).join('') :
@@ -175,8 +273,10 @@ async function market(token) {
     <button type="submit">运行预演</button></div></form>
     <p id="research-status" class="muted">${esc(statuses[status] || '比较同一 SKU 的购买与询价反应。')}</p>
     <div><button type="button" id="show-research-results" class="secondary" hidden>查看最新预演结果</button></div>
-    ${table(['市场、SKU、币种','价格','购买','询价','拒绝','未知'], offers.map(o=>
-      `<tr><td>${o.tags.map(t=>pill(t)).join('')}</td><td>${o.price}</td><td>${o.buy}</td><td>${o.inquire}</td><td>${o.pass}</td><td>${o.unknown}</td></tr>`),
+    ${recommendationText?`<p class="muted">${esc(recommendationText)}</p>`:''}
+    ${table(['市场、SKU、币种','价格','购买','询价','拒绝','未知','有效样本'], offers.map(o=>
+      `<tr><td>${o.tags.map(t=>pill(t)).join('')}</td><td>${o.price}</td><td>${o.buy}</td><td>${o.inquire}</td><td>${o.pass}</td><td>${o.unknown}</td>
+          <td>${o.expected===undefined?'—':esc(o.answered+' / '+o.expected)}</td></tr>`),
     '完成价格实验后显示方案。')}`);
   const assessment = assessments.find(item=>item.market===m);
   const policy = assessment?.report;
@@ -199,10 +299,10 @@ async function market(token) {
   bind('#show-research-results','click',render);
   const running=jobs.find(job=>job.status==='running');
   if(running){
-    const jobPath=path('research/jobs');
+    const jobPath=path('research/jobs/'+encodeURIComponent(running.id)+'/status');
     const poll=async()=>{
       try {
-        const current=(await api(jobPath)).find(job=>job.id===running.id);
+        const current=await api(jobPath);
         if(token!==state.token) return;
         if(current && current.status!=='running'){
           el('research-status').textContent=statuses[current.status] || '预演状态已更新';
@@ -221,7 +321,7 @@ async function market(token) {
   bind('#simulation','submit',async form=>{
     const prices=Object.values(values(form)).filter(Boolean).map(Number);
     const answer=await confirmation({title:'运行 TinyTroupe',description:'模拟会调用已配置的模型。',detail:prices.join(' / ')+' '+state.catalog.markets[m].currency});
-    if(answer==='approve'){await api(path('research/jobs'),{market:m, prices, approved:true});notice('已提交模拟任务');await render();}
+    if(answer==='approve'){await submitOnce(path('research/jobs'),{market:m, prices, approved:true});notice('已提交模拟任务');await render();}
   });
   async function showRisk(){
     const resource=path('compliance/'+assessment.id+'/monitoring');
@@ -259,7 +359,7 @@ async function market(token) {
 }
 async function action(token) {
   const [data, contacts, simulations]=await Promise.all([
-    api(path('actions?market='+state.market)),api(path('contacts')),api(path('research/jobs')),
+    api(path('actions?market='+state.market)),api(path('contacts')),api(path('research/jobs?market='+state.market+'&compact=true')),
   ]);
   if(token!==state.token) return;
   const chosen=contacts.find(c=>c.id===state.orderContact);
@@ -295,7 +395,7 @@ async function action(token) {
     bind('#make-video','click',()=>approved({kind:'video',scene:state.scene}));
     bind('#skip-media','click',()=>notice('保留当前营销方案'));
   }
-  view.insertAdjacentHTML('beforeend','<div id="operation-result" class="operation-result" hidden></div>');
+  recentOperations();
   bind('#order','submit',async form=>{
     const {sentence,contact_id,offer}=values(form);
     const selection=offer ? offers[Number(offer)] : null;
@@ -332,7 +432,7 @@ async function crm(token) {
     <label>公开渠道资料链接<input type="url" name="profile_url" value="${esc(selected?.profile_url)}" placeholder="Instagram 或 LinkedIn"></label></div>
     <label>对话记录<textarea name="messages" required placeholder="每行一轮，例如 客户：我要购买 300 台，交期 2027-03-01">${esc(selected?.messages.map(textLine).join('\n'))}</textarea></label>
     <div><button type="submit">保存并提取需求</button>${selected?button('new-contact','新联系人','quiet'):''}</div></form>`,'full')}</div>`);
-  view.insertAdjacentHTML('beforeend','<div id="operation-result" class="operation-result" hidden></div>');
+  recentOperations();
   bind('[data-order-contact]','click',node=>{
     state.orderContact=node.dataset.orderContact;
     location.hash='action';
@@ -351,9 +451,10 @@ async function crm(token) {
     const messages=data.messages.split(/\r?\n/).filter(line=>line.trim()).map(line=>({
       role:/^\s*销售[:：]/.test(line)?'sales':'customer',text:line.replace(/^\s*(客户|销售)[:：]\s*/,''),
     }));
-    await api(path('contacts'+(form.dataset.id?'/'+form.dataset.id:'')),{
-      ...data,messages,lead_id:data.lead_id||null,profile_url:data.profile_url||null,last_contact:data.last_contact+'T00:00:00Z',
-    },form.dataset.id?'PUT':'POST');
+    const payload={...data,messages,lead_id:data.lead_id||null,profile_url:data.profile_url||null,
+      last_contact:data.last_contact+'T00:00:00Z'};
+    if(form.dataset.id) await api(path('contacts/'+form.dataset.id),payload,'PUT');
+    else await submitOnce(path('contacts'),payload);
     state.editContact=null;notice('已保存需求卡片');await render();
   });
 }
@@ -473,16 +574,20 @@ function bindOrderEvidence(order){
 async function tracking(token) {
   const params=new URLSearchParams(location.hash.split('?')[1]);
   const id=params.get('order');
-  const [flow, inbox, orders, assessments]=await Promise.all([
-    api(path('workflow')),api(path('notifications')),api(path('orders')),api(path('compliance/history')),
+  const scope=id ? api(path('orders/'+encodeURIComponent(id))).then(order=>({order}))
+    .catch(async error=>{
+      if(error.name==='AbortError') throw error;
+      return {flow:await api(path('workflow')),orderError:error.message};
+    }) : api(path('workflow')).then(flow=>({flow}));
+  const [{flow,order,orderError},inbox,orders]=await Promise.all([
+    scope,api(path('notifications')),api(path('orders')),
   ]);
   if(token!==state.token) return;
-  let order=null;
-  let orderError='';
-  if(id){
-    try {order=await api(path('orders/'+encodeURIComponent(id)));}
-    catch(error) {orderError=error.message;}
-  }
+  const needsCompliance=order?.nodes.some(node=>node.stage==='compliance' && ['active','blocked'].includes(node.state));
+  const assessments=needsCompliance ? await api(path('compliance/history')).catch(error=>{
+    if(error.name==='AbortError') throw error;
+    return [];
+  }) : [];
   if(token!==state.token) return;
   const nodes=order?order.nodes:flow.nodes;
   const labels={pending:'未开始',active:'进行中',done:'已完成',blocked:'卡点',waiting:'外部等待'};
@@ -575,6 +680,11 @@ async function tracking(token) {
 async function render() {
   clearTimeout(pollTimer);
   const token=++state.token;
+  pageReads?.abort();
+  pageReads=new AbortController();
+  if(el('approval').open) el('approval').close('decline');
+  view.inert=true;
+  view.setAttribute('aria-busy','true');
   const route=location.hash.slice(1).split('?')[0];
   const page=Object.hasOwn(pages,route)?route:'market';
   document.querySelectorAll('nav a,.company-link').forEach(a=>a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
@@ -583,11 +693,13 @@ async function render() {
     if (!company()) state.company=state.catalog.companies[0].id;
     await {market,action,crm,tracking,company:info}[page](token);
   } catch(error) {
-    if(token===state.token){
+    if(token===state.token && error.name!=='AbortError'){
       const failure=card('页面暂时无法加载',empty(error.message)+button('retry','重试'));
       if(state.catalog) shell(page,failure); else view.innerHTML=failure;
       bind('#retry','click',render);
     }
+  } finally {
+    if(token===state.token){view.inert=false;view.removeAttribute('aria-busy');}
   }
 }
 window.addEventListener('hashchange',render);

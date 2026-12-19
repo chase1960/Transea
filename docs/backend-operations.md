@@ -19,11 +19,12 @@
 
 模拟输入与外发授权在同一数据库事务中入队。每个任务用带过期时间的领取令牌互斥执行。过期的模拟可恢复执行一次，优先回写上一次已生成的结果，缺少结果时使用相同实验编号和独立运行目录重跑。超期任务的旧结果无法覆盖新领取者的结果。
 
-本机默认随 API 启动模拟与消息两个执行线程。独立部署可以设置 `TRANSEA_EMBEDDED_WORKERS=0`，另启使用同一个 `TRANSEA_PLATFORM_DB` 的进程。
+本机默认随 API 启动模拟、消息和素材三个独立执行线程。独立部署可以设置 `TRANSEA_EMBEDDED_WORKERS=0`，另启使用同一个 `TRANSEA_PLATFORM_DB` 的进程。
 
 ```powershell
 python -m transea.worker --kind simulation
 python -m transea.worker --kind message
+python -m transea.worker --kind media
 ```
 
 向下游发消息时复用授权 ID 作为幂等键。设置 `TRANSEA_MESSAGE_STATUS_URL` 后，未收到回执的任务通过 GET 传入 `idempotency_key` 对账。返回 JSON 必须回显相同的 `idempotency_key`。`status: "sent"` 需同时返回 `receipt`。`status: "rejected"` 表示渠道已知拒绝。结果持续不明时，授权进入 `needs_review`，可用 `POST /api/{company}/approvals/{id}/reconcile` 重新查询。使用 `GET /api/{company}/approvals/{id}` 查看执行状态。

@@ -38,12 +38,13 @@ node gongyinglian/server.mjs
 | 客户需求模型复核 | `TRANSEA_CRM_API_KEY`、可选 `TRANSEA_CRM_BASE_URL`、`TRANSEA_CRM_MODEL`。 |
 | 营销素材 | Pillow 生成 PNG。FFmpeg 或安装依赖自带的 imageio-ffmpeg 生成 MP4。 |
 
-消息网关接收 JSON `recipient` 和 `text`，请求头提供 `Idempotency-Key`。网关应以该键去重，并在平台确认发出后返回 `{"status":"sent","receipt":"渠道回执"}`。网关未配置时，工作台打开渠道会话供人工发送。服务对 LinkedIn 公开资料生成组合会话链接，实际跳转取决于账号会话权限和平台行为。
+消息网关接收 JSON `recipient` 和 `text`，请求头提供 `Idempotency-Key`。网关应以该键去重，并在平台确认发出后返回 `{"status":"sent","receipt":"渠道回执"}`。网关未配置时，工作台提供渠道会话链接供人工发送。服务对 LinkedIn 公开资料生成组合会话链接，实际跳转取决于账号会话权限和平台行为。
 
 ## 实现文档
 
 - [PRD 验收映射及产品说明](docs/implementation.md)
 - [订单追踪、任务恢复、卡点规则与反馈 API](docs/backend-operations.md)
+- [交付调优和兼容接口](docs/delivery-tuning.md)
 - [TinyTroupe 源码与 MIT 许可证](vendor/TinyTroupe/LICENSE)
 - [原合规后端说明](hegui/backend/README.md)
 - [原 Odoo 工程说明](ERP/README.md)

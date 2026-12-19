@@ -1,4 +1,4 @@
-"""Durable work queue for simulation jobs and approved message dispatch."""
+"""Durable work queue for simulations, approved messages, and media rendering."""
 import json
 import logging
 import os
@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 SIM_TIMEOUT = 480
 LEASE_SECONDS = 510
 MESSAGE_LEASE = 60
+MEDIA_LEASE = 90
 MAX_SIM_ATTEMPTS = 2
 MAX_STATUS_CHECKS = 4
 
@@ -27,16 +28,36 @@ def enqueue(conn, id_, company, kind, payload, now):
                  (id_, company, kind, json.dumps(payload, ensure_ascii=False), now, now, now))
 
 
+READY_JOB = """
+    SELECT * FROM jobs
+    WHERE ((state='queued' AND available<=?) OR (state='working' AND lease_until<=?))
+      AND (? IS NULL OR id=?) AND (? IS NULL OR kind=?)
+    ORDER BY CASE WHEN state='working' THEN lease_until ELSE available END, created, id
+    LIMIT 1
+"""
+
+
+def recover_media():
+    """Queue pre-upgrade approvals left processing by the old synchronous renderer."""
+    now = time.time()
+    with db(write=True) as conn:
+        rows = conn.execute("""SELECT r.id,r.company,r.payload FROM records r
+                               WHERE r.kind='approval' AND json_extract(r.payload,'$.status')='processing'
+                                 AND json_extract(r.payload,'$.kind') IN ('image','video')
+                                 AND NOT EXISTS (SELECT 1 FROM jobs WHERE id=r.id)""")
+        for row in rows.fetchall():
+            enqueue(conn, row["id"], row["company"], "media", json.loads(row["payload"]), now)
+
+
 def claim_job(job_id=None, now=None, kind=None):
     now = time.time() if now is None else now
+    parameters = (now, now, job_id, job_id, kind, kind)
+    # Idle workers should not acquire a SQLite write lock every second.
+    with db() as conn:
+        if conn.execute(READY_JOB, parameters).fetchone() is None:
+            return None
     with db(write=True) as conn:
-        row = conn.execute("""
-            SELECT * FROM jobs
-            WHERE ((state='queued' AND available<=?) OR (state='working' AND lease_until<=?))
-              AND (? IS NULL OR id=?) AND (? IS NULL OR kind=?)
-            ORDER BY CASE WHEN state='working' THEN lease_until ELSE available END, created, id
-            LIMIT 1
-        """, (now, now, job_id, job_id, kind, kind)).fetchone()
+        row = conn.execute(READY_JOB, parameters).fetchone()
         if row is None:
             return None
         recovering = row["state"] == "working" or row["recovery_checks"] > 0
@@ -44,10 +65,11 @@ def claim_job(job_id=None, now=None, kind=None):
         kind = row["kind"]
         # A previously claimed message only does receipt reconciliation.
         dispatch = kind == "message" and not recovering
-        attempts = row["attempts"] + int(dispatch or kind == "simulation")
+        attempts = row["attempts"] + int(dispatch or kind in {"simulation", "media"})
+        lease = {"simulation": LEASE_SECONDS, "message": MESSAGE_LEASE, "media": MEDIA_LEASE}[kind]
         conn.execute("""UPDATE jobs SET state='working', claim=?, attempts=?, lease_until=?, updated=?
                         WHERE id=?""",
-                     (token, attempts, now + (LEASE_SECONDS if kind == "simulation" else MESSAGE_LEASE),
+                     (token, attempts, now + lease,
                       now, row["id"]))
         job = dict(row) | {"claim": token, "attempts": attempts, "recovering": recovering}
         if kind == "simulation":
@@ -105,6 +127,26 @@ def message(job):
         return {"status": "unknown", "detail": "渠道发送结果待核对"}
 
 
+def render_media(job):
+    action = json.loads(job["payload"])
+    folder = database_path().parent / "media" / job["id"]
+    name = "frame-0.png" if action["kind"] == "image" else "campaign.mp4"
+    # Both encoders rename completed artifacts atomically. Recover an already rendered file.
+    prior = folder / str(job["attempts"] - 1) / name
+    if job["attempts"] > 1 and prior.is_file():
+        return {"status": "generated", "filename": name, "artifact": f"{job['attempts'] - 1}/{name}"}
+    if job["attempts"] > 2:
+        return {"status": "failed", "detail": "素材恢复次数已用尽，请重新生成"}
+    try:
+        result = connectors.media(action, folder / str(job["attempts"]))
+        return result | {"artifact": f"{job['attempts']}/{result['filename']}"}
+    except HTTPException as exc:
+        return {"status": "failed", "detail": exc.detail}
+    except Exception:
+        log.exception("Approved media job failed")
+        return {"status": "failed", "detail": "素材生成失败，请查看本地服务日志"}
+
+
 def finish(job, result):
     now = time.time()
     with db(write=True) as conn:
@@ -112,7 +154,7 @@ def finish(job, result):
         if not row or row["claim"] != job["claim"]:
             return
         kind = job["kind"]
-        record_kind = "approval" if kind == "message" else "simulation"
+        record_kind = "simulation" if kind == "simulation" else "approval"
         record = get(conn, job["id"], job["company"], record_kind)
         if record is None:
             conn.execute("UPDATE jobs SET state='done', claim=NULL, lease_until=NULL, updated=? WHERE id=?",
@@ -167,7 +209,8 @@ def run_one(job_id=None, kind=None):
     job = claim_job(job_id, kind=kind)
     if not job:
         return False
-    result = simulate(job) if job["kind"] == "simulation" else message(job)
+    execute = {"simulation": simulate, "message": message, "media": render_media}[job["kind"]]
+    result = execute(job)
     finish(job, result)
     return True
 

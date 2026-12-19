@@ -17,21 +17,26 @@ def test_pricing_and_personas_share_the_same_simulation(monkeypatch, tmp_path):
     def respond(request):
         payload = json.loads(request.content)
         messages = payload["messages"]
-        stage = len(calls) % 3
+        stage = len(calls) % 5
         calls.append(payload)
-        if stage == 0:
+        if stage in {0, 3}:
             result = {"options":[{"id":1,"probability":1.0,"action_type":"TALK",
                                   "description":"State what would affect a purchase."}]}
-        elif stage == 1:
+        elif stage in {1, 4}:
+            public = ("I cook every day. Cleaning the basket takes time." if stage == 1 else
+                      "offer_1: BUY because of the price.\n" "offer_2: INQUIRE about durability.")
             result = {"reasoning":"Testing the public answer.",
-                      "actions":[{"type":"TALK","content":"I would buy the first and inquire on the second.","target":""},
+                      "actions":[{"type":"THINK","content":"PRIVATE_TEST_MARKER","target":""},
+                                 {"type":"TALK","content":public,"target":""},
                                  {"type":"DONE","content":"","target":""}],
                       "cognitive_state":{"goals":"","context":["Test conversation"],
                                          "attention":"Finished","emotions":"Neutral"}}
-        elif "offer_1" in messages[-1]["content"]:
-            result = {"offer_1":"buy", "offer_2":"inquire", "rationale":"第一档愿意购买"}
         else:
-            result = {"routine":"每天做饭","pain_points":"清洗麻烦","desired_features":"拆洗方便"}
+            assert "PRIVATE_TEST_MARKER" not in messages[-1]["content"]
+            assert "I cook every day." in messages[-1]["content"]
+            result = {"routine":{"value":"每天做饭","quote":"I cook every day."},
+                      "pain_points":{"value":"清洗需要时间","quote":"Cleaning the basket takes time."},
+                      "objections":{"value":"无依据的猜测","quote":"This was never said."}}
         return httpx.Response(200, json={
             "id":"offline","object":"chat.completion","created":1,"model":payload["model"],
             "choices":[{"index":0,"message":{"role":"assistant","content":json.dumps(result)},
@@ -52,4 +57,7 @@ def test_pricing_and_personas_share_the_same_simulation(monkeypatch, tmp_path):
     assert result["offers"][0]["buy"] == result["offers"][1]["inquire"] == 3
     assert result["offers"][0]["tags"] == ["US", "AF-50-DEMO", "USD"]
     assert result["real_responses"] == 0
-    assert len(calls) == 18
+    assert "objections" not in result["profiles"][0]["facts"]
+    assert result["interview"][0]["evidence"]["routine"] == "I cook every day."
+    assert result["price_recommendation"]["offer_id"] == "offer_1"
+    assert len(calls) == 15

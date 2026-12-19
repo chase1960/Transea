@@ -8,7 +8,7 @@ from .store import initialize
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--kind', choices=('simulation', 'message'))
+    parser.add_argument('--kind', choices=('simulation', 'message', 'media'))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     initialize()

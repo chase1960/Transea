@@ -212,7 +212,10 @@ def media(action, out):
     out.mkdir(parents=True, exist_ok=True)
     headline = action["campaign"]["headline"]
     body = action["campaign"]["body"]
-    for number, label in enumerate(["PRODUCT CONCEPT", "5 L REMOVABLE BASKET", "CHECK THE PRODUCT FIT"]):
+    labels = ["PRODUCT CONCEPT", "5 L REMOVABLE BASKET", "CHECK THE PRODUCT FIT"]
+    if action["kind"] == "image":
+        labels = labels[:1]
+    for number, label in enumerate(labels):
         canvas = Image.new("RGB", (1080, 720), "#eaf1ff")
         draw = ImageDraw.Draw(canvas)
         draw.rounded_rectangle((44, 44, 1036, 676), 42, fill="#fbfcff")
@@ -220,7 +223,9 @@ def media(action, out):
         draw.text((90, 238), headline, font=font(56), fill="#101831")
         draw.text((90, 342), body, font=font(25), fill="#344463")
         draw.text((90, 560), label, font=font(22), fill="#195ae4")
-        canvas.save(out / f"frame-{number}.png")
+        temporary = out / f"frame-{number}.part.png"
+        canvas.save(temporary)
+        temporary.replace(out / f"frame-{number}.png")
     if action["kind"] == "image":
         return {"status": "generated", "filename": "frame-0.png"}
     ffmpeg = shutil.which("ffmpeg")
@@ -232,8 +237,9 @@ def media(action, out):
             raise HTTPException(503, "短视频生成需要安装 FFmpeg") from None
     try:
         subprocess.run([ffmpeg, "-y", "-framerate", "1/2", "-i", str(out / "frame-%d.png"),
-                        "-r", "24", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(out / "campaign.mp4")],
+                        "-r", "24", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(out / "campaign.part.mp4")],
                        capture_output=True, check=True, timeout=35)
     except (subprocess.SubprocessError, OSError):
         raise HTTPException(502, "短视频渲染失败") from None
+    (out / "campaign.part.mp4").replace(out / "campaign.mp4")
     return {"status": "generated", "filename": "campaign.mp4"}

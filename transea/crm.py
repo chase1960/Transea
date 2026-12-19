@@ -4,6 +4,7 @@ import re
 import time
 from uuid import uuid4
 
+from . import idempotency
 from .store import db, get, listing, save, update
 
 
@@ -31,9 +32,13 @@ def extraction(messages):
             else "interest", "evidence": evidence, "method": "customer_turn_rules"}
 
 
-def save_contact(company, contact, contact_id=None):
+def save_contact(company, contact, contact_id=None, request_key=None):
     key = contact_id or uuid4().hex
     with db(write=True) as conn:
+        if contact_id is None:
+            previous = idempotency.replay(conn, company, "contact", request_key, contact)
+            if previous is not None:
+                return previous
         existing = get(conn, key, company, "contact")
         if contact_id and not existing:
             return None
@@ -45,6 +50,7 @@ def save_contact(company, contact, contact_id=None):
             update(conn, key, values)
         else:
             save(conn, key, company, "contact", values, values["updated"])
+            idempotency.remember(conn, company, "contact", request_key, contact, key)
     return values
 
 

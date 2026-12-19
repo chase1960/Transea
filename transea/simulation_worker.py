@@ -1,4 +1,5 @@
 """Run the existing TinyTroupe integration in an isolated process per experiment."""
+from dataclasses import dataclass
 import json
 import sys
 from pathlib import Path
@@ -8,9 +9,19 @@ from engineering.simulate import public_speech, write_json
 
 from .catalog import COMPANIES, MARKETS
 from engineering.domain import Scenario, evaluate
-from .research import offer_summary, representations
+from .research import offer_summary, price_votes, representations, supported_findings, validation_candidate
 
 COMMIT = "8449140d1fef6be67660baff49eb4f68dead0782"
+
+
+@dataclass(frozen=True)
+class PublicConversation:
+    """The TinyTroupe extractor receives public TALK, never the agent's private memory."""
+    name: str
+    speech: list[str]
+
+    def pretty_current_interactions(self, **kwargs):
+        return json.dumps(self.speech, ensure_ascii=False)
 
 
 def run(spec, out):
@@ -31,7 +42,8 @@ def run(spec, out):
     interviews, offer_responses, errors = [], [], []
     extractor = ResultsExtractor()
     for index, (name, segment) in enumerate(segments):
-        offers = spec["offers"][index:] + spec["offers"][:index]
+        offset = index % len(spec["offers"])
+        offers = spec["offers"][offset:] + spec["offers"][:offset]
         for task in ("interview", "pricing"):
             try:
                 agent = TinyPerson(f"{name}_{task}")
@@ -48,32 +60,36 @@ def run(spec, out):
                 else:
                     prompt = (context + f' Each offer is for this same SKU in {market["currency"]}: '
                               + json.dumps(offers, ensure_ascii=False)
-                              + ". For each alone, say BUY, INQUIRE or PASS and explain. You may pass on all.")
-                    fields = [offer["id"] for offer in spec["offers"]] + ["rationale"]
+                              + ". Give one separate line per offer using its exact ID, for example offer_1: BUY. "
+                              "Use BUY, INQUIRE, PASS, or UNKNOWN. State a reason after the verdict. "
+                              "Evaluate each price on its own and do not omit offers.")
                 actions = agent.listen_and_act(prompt, return_actions=True, communication_display=False)
                 speech = public_speech(actions)
                 if not speech:
                     raise ValueError("TinyTroupe returned no public response")
-                extracted = extractor.extract_results_from_agent(
-                    agent, extraction_objective="Use only this public conversation. Summarize in Chinese. Missing is null.",
-                    fields=fields, fields_hints={field: ("Exactly buy, inquire, pass or null" if field.startswith("offer_")
-                                                        else "Chinese response or null") for field in fields},
-                    verbose=False,
-                )
-                if not isinstance(extracted, dict):
-                    raise ValueError("No structured result")
                 if task == "interview":
-                    interviews.append({"name": name, "segment": segment, "extracted": extracted,
-                                       "public_speech": speech})
+                    extracted = extractor.extract_results_from_agent(
+                        PublicConversation(agent.name, speech),
+                        extraction_objective="Extract only supported observations from public TALK. Summarize in Chinese. Missing is null.",
+                        fields=fields,
+                        fields_hints={field: 'Object with value (Chinese summary) and quote (exact substring of a public TALK utterance), or null'
+                                      for field in fields},
+                        verbose=False,
+                    )
+                    findings, evidence = supported_findings(extracted, fields, speech)
+                    if not findings:
+                        raise ValueError("No interview statement could be supported by public evidence")
+                    interviews.append({"name": name, "segment": segment, "extracted": findings,
+                                       "evidence": evidence, "public_speech": speech})
                 else:
-                    votes = {field: str(extracted.get(field) or "").strip().lower() for field in fields[:-1]}
-                    offer_responses.append({"name": name, "public_speech": speech,
-                                            "responses": {k: v if v in {"buy", "inquire", "pass"} else None
-                                                          for k, v in votes.items()},
-                                            "rationale": extracted.get("rationale")})
+                    votes = price_votes(speech, offers)
+                    offer_responses.append({"name": name, "public_speech": speech, "responses": votes})
+                    if any(value is None for value in votes.values()):
+                        errors.append({"persona": name, "task": task, "type": "IncompletePublicVerdict"})
             except Exception as exc:
                 errors.append({"persona": name, "task": task, "type": type(exc).__name__})
-    prices = offer_summary(spec["offers"], offer_responses, market["currency"], market["id"], company["sku"])
+    prices = offer_summary(spec["offers"], offer_responses, market["currency"], market["id"], company["sku"],
+                           expected=len(segments))
     if company["type"] == "C":
         for price in prices:
             if price["price"] <= 1000:
@@ -85,6 +101,10 @@ def run(spec, out):
         "model": metadata["model"], "tinytroupe_commit": COMMIT, "interview": interviews,
         "profiles": representations(interviews), "pricing_responses": offer_responses,
         "offers": prices,
+        "sample": {"planned_personas": len(segments), "interviews": len(interviews),
+                   "pricing_personas": sum(any(v is not None for v in row["responses"].values())
+                                           for row in offer_responses)},
+        "price_recommendation": validation_candidate(prices),
         "errors": errors, "usage": client.get_cost_stats(),
     }
     write_json(Path(out), result)
