@@ -3,29 +3,54 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f5f6fa">
+  <meta name="theme-color" content="#11895e">
   <title>Transea 出海工作台</title>
-  <link rel="stylesheet" href="/assets/style.css">
-  <script type="module" src="/assets/app.js"></script>
+  <link rel="stylesheet" href="/assets/style.css?v=1.2">
+  <script type="module" src="/assets/app.js?v=1.2"></script>
 </head>
 <body>
-  <header class="top">
-    <a class="brand" href="#market" aria-label="Transea 首页"><span class="mark" aria-hidden="true">T</span>Transea</a>
-    <nav id="nav" aria-label="业务模块">
-      <a href="#market">市场预演</a><a href="#action">行动方案</a>
-      <a href="#crm">客户跟进</a><a href="#tracking">执行追踪</a>
-    </nav>
-    <a class="company-link" href="#company"><span aria-hidden="true">⌂</span> 企业信息</a>
-  </header>
-  <main id="view" tabindex="-1" aria-live="polite"><p>正在加载工作台…</p></main>
+  <a href="#view" class="skip">跳至主要内容</a>
+  <button type="button" class="scrim" tabindex="-1" aria-label="关闭菜单"></button>
+  <aside id="sidebar">
+    <a class="brand" href="#market" aria-label="Transea 首页">
+      <svg viewBox="0 0 42 42" aria-hidden="true">
+        <path fill="#0d9866" d="M2 27 24 2 17 27Z"/>
+        <path fill="#52ce94" d="M26 7 39 27H20Z"/>
+        <path fill="#077853" d="M1 29Q17 35 41 29L34 37Q25 42 9 38Z"/>
+      </svg>
+      <span>Transea<small>出海增长平台</small></span>
+    </a>
+    <button type="button" id="collapse" aria-controls="nav" aria-label="收起菜单"></button>
+    <nav id="nav" aria-label="工作台导航"></nav>
+    <button type="button" id="fold" aria-controls="nav"></button>
+  </aside>
+  <div id="workspace">
+    <header class="top">
+      <button id="menu" class="icon-btn" aria-controls="sidebar" aria-expanded="false" aria-label="展开菜单"></button>
+      <div class="crumb"><span>出海工作台</span><span id="section"></span></div>
+      <div class="tools">
+        <button type="button" id="guide" class="icon-btn" title="使用指南" aria-label="使用指南"></button>
+        <button type="button" id="theme" class="icon-btn"></button>
+        <div id="account"></div>
+      </div>
+    </header>
+    <main id="view" tabindex="-1"><p role="status">正在加载工作台…</p></main>
+  </div>
+  <footer class="status">
+    <span id="health" role="status">连接中</span><span id="sku"></span>
+    <span class="version">Transea v1.0</span>
+    <a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
+  </footer>
   <dialog id="approval" aria-labelledby="approval-title">
-    <h2 id="approval-title">确认执行</h2>
-    <p id="approval-copy"></p>
-    <pre id="approval-detail"></pre>
-    <div class="row end"><button type="button" id="decline" class="secondary">不了</button>
+    <div class="dialog-head"><h2 id="approval-title">确认执行</h2><button type="button" class="close icon-btn" aria-label="关闭"></button></div>
+    <div class="dialog-content"><p id="approval-copy"></p><pre id="approval-detail"></pre></div>
+    <div class="dialog-foot row end"><button type="button" id="decline" class="secondary">取消</button>
       <button type="button" id="approve">确认执行</button></div>
   </dialog>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="dialog-head"><h2 id="detail-title"></h2><button type="button" class="close icon-btn" aria-label="关闭"></button></div>
+    <div class="dialog-content" id="detail-content"></div>
+  </dialog>
   <div id="notification" role="status" hidden></div>
-  <footer><span>Transea</span><a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a></footer>
 </body>
 </html>

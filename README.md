@@ -14,7 +14,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn transea.app:app --host 127.0.0.1 --port 8765
 ```
 
-打开 [出海工作台](http://127.0.0.1:8765) 或 [API 文档](http://127.0.0.1:8765/docs)。工作台适用于本机单用户运行。平台库默认保存在 `var/platform.sqlite3`，hegui 库默认保存在 `hegui/backend/data/`。可用 `TRANSEA_PLATFORM_DB` 和 `TRANSEA_DB` 分别指定路径。
+打开 [出海工作台](http://127.0.0.1:8765) 或 [API 文档](http://127.0.0.1:8765/docs)。工作台适用于本机单用户运行。演示数据随项目提供，前端通过同源 FastAPI 接口连接后端。平台库默认保存在 `var/platform.sqlite3`，hegui 库默认保存在 `hegui/backend/data/`。可用 `TRANSEA_PLATFORM_DB` 和 `TRANSEA_DB` 分别指定路径。
 
 在独立终端启动供应链演示，并打开执行追踪中的「查看排程」。
 
@@ -56,4 +56,4 @@ node gongyinglian/server.mjs
 
 ## 复测前端关键路径
 
-安装 Python 的 Playwright 包后运行 `python scripts/check_workflow.py`。Windows 默认使用本机 Edge，测试会启动临时的 API、供应链演示服务和数据库。覆盖桌面端预演状态、宣传图下载与人工触达，以及手机端从客户建单、催办、暂停与恢复到归档凭证、签收和反馈的流程。测试使用演示资料和隔离数据库。
+安装 Python 的 Playwright 包后运行 `python scripts/check_workflow.py`。Windows 默认使用本机 Edge，测试会启动临时的 API、供应链演示服务和数据库。覆盖市场预演、信号登记、合规评估、宣传图下载、出海建单、演示排程和手机端客户录入。测试使用演示资料和隔离数据库。

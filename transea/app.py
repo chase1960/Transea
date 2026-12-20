@@ -22,6 +22,7 @@ from engineering.domain import ROOT, Scenario, evaluate
 from . import connectors, crm, feedback, idempotency, jobs, orders, readiness, research, workflow
 from .api_contract import Company, Input, Long, Market, Short
 from .order_api import router as order_router
+from .review_api import router as review_router
 from .catalog import CAMPAIGNS, COMPANIES, MARKETS
 from .store import database_path, db, get, initialize, listing, save, update
 
@@ -193,6 +194,7 @@ async def lifespan(app):
 app = FastAPI(title="Transea 出海增长 API", version="1.0.0", lifespan=lifespan)
 app.mount("/assets", StaticFiles(directory=SITE), name="assets")
 app.include_router(order_router)
+app.include_router(review_router)
 
 
 @app.get("/", include_in_schema=False)
